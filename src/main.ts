@@ -40,7 +40,7 @@ function start(): void {
         kind: 'slider',
         id: 'ctl-dt',
         label: 'Time step dt',
-        hint: 'Integrator step. The energy error of leapfrog scales as dt².',
+        hint: 'Integrator step. The energy error of leapfrog scales as dt²; changing dt restarts its measurement.',
         min: 1e-4,
         max: 1e-1,
         scale: 'log',
@@ -123,7 +123,9 @@ function start(): void {
     lastFrame = now;
 
     // The clock decides how many fixed steps this frame owes; dt never depends on the frame time.
-    const steps = paused ? 0 : clock.tick(elapsed, () => sim.step());
+    // Empty space has nothing to integrate: time starts with the first star.
+    const idle = paused || sim.bodies.n === 0;
+    const steps = idle ? 0 : clock.tick(elapsed, () => sim.step());
     stepRate.add(steps, now);
 
     renderer.render(sim.bodies, clock.lead * sim.dt, placer.preview());

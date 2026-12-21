@@ -36,9 +36,10 @@ const MARKERS: ReadonlyArray<{ mask: number; color: string; label: string }> = [
  *
  * Each point is the PEAK error since the previous sample, so nothing is hidden
  * between samples. Events that change the energy for legitimate reasons are
- * drawn as vertical markers (the simulation has already taken their energy
- * jump out of the error). History is a fixed ring buffer; drawing happens only
- * when a sample arrives.
+ * drawn as vertical markers; the simulation keeps their energy jump out of the
+ * error, and after a merge, a removal or a new dt the error is measured afresh,
+ * so the curve drops at such a marker and builds up again. History is a fixed
+ * ring buffer; drawing happens only when a sample arrives.
  */
 export class EnergyGraph {
   readonly element: HTMLElement;

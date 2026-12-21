@@ -108,9 +108,53 @@ describe('Simulation', () => {
 
     sim.setEps(0.2);
     expect(sim.ledger.total - sim.ledger.reference).toBeCloseTo(accumulated, 12);
+  });
 
-    sim.setDt(sim.dt / 2);
-    expect(sim.ledger.total - sim.ledger.reference).toBeCloseTo(accumulated, 12);
+  it('measures the error of a new time step from the moment it takes over', () => {
+    // Near-circular orbit: the error is an almost constant offset, set by dt².
+    const period = keplerPeriod(1, 1, 1);
+    const sim = new Simulation({ dt: period / 400, eps: 0 }, keplerPair(1, 1, 1, 0.02));
+    const worstOver = (steps: number): number => {
+      let worst = 0;
+      for (let s = 0; s < steps; s++) {
+        sim.step();
+        worst = Math.max(worst, sim.ledger.error);
+      }
+      return worst;
+    };
+    const coarse = worstOver(1000);
+    const energy = sim.ledger.total;
+
+    sim.setDt(sim.dt / 4);
+    expect(sim.ledger.total).toBe(energy); // changing dt does not touch the state…
+    expect(sim.ledger.reference).toBe(energy); // …it restarts the reference
+    expect(sim.ledger.error).toBe(0);
+
+    // Second order: a step 4 times shorter makes an error 16 times smaller.
+    // Keeping the old offset in E − E₀ would leave the reading where it was.
+    const fine = worstOver(4000);
+    expect(coarse / fine).toBeGreaterThan(8);
+    expect(coarse / fine).toBeLessThan(32);
+  });
+
+  it('starts the reference again when a body is removed', () => {
+    // A heavy body with a light companion: nearly all the energy goes with the companion.
+    const sim = new Simulation({ dt: keplerPeriod(1000, 1, 1) / 100, eps: 0 }, keplerPair(1000, 1, 1, 0.5));
+    for (let s = 0; s < 250; s++) sim.step();
+    const accumulated = Math.abs(sim.ledger.total - sim.ledger.reference);
+    sim.takeSample();
+
+    sim.removeBody(1);
+    expect(sim.bodies.n).toBe(1);
+    expectConsistent(sim);
+    // The heavy body alone has less energy than the error accumulated so far:
+    // carrying that error over would report it as a multiple of E₀.
+    expect(sim.ledger.total).toBeLessThan(accumulated);
+    expect(sim.ledger.reference).toBe(sim.ledger.total);
+    expect(sim.ledger.error).toBe(0);
+    for (let s = 0; s < 50; s++) sim.step();
+    expect(sim.ledger.error).toBeLessThan(1e-12); // a free body: nothing to get wrong
+    expect(sim.takeSample().events).toBe(SimEvent.BodyRemoved);
   });
 
   it('reports a finite, zero error when there is no energy to compare against', () => {
@@ -201,27 +245,129 @@ describe('Simulation', () => {
     });
 
     it('does not count the energy lost in a merge as integrator error', () => {
-      const build = (mergeEnabled: boolean): Simulation => {
-        const sim = new Simulation({ dt: 0.002, eps: 0.1, mergeEnabled, mergeRadius: 0.05 });
-        sim.addBody(-0.3, 0, 0, 0, 1);
-        sim.addBody(0.3, 0, 0, 0, 1);
-        sim.addBody(0, 3, 0.2, 0, 1);
-        return sim;
-      };
-      const sim = build(true);
-      const twin = build(false); // same trajectory up to the merge, but no merge
+      const sim = new Simulation({ dt: 0.002, eps: 0.1, mergeEnabled: true, mergeRadius: 0.05 });
+      sim.addBody(-0.3, 0, 0, 0, 1);
+      sim.addBody(0.3, 0, 0, 0, 1);
+      sim.addBody(0, 3, 0.2, 0, 1);
       const energyBefore = sim.ledger.total;
-      while (sim.bodies.n === 3) {
+      sim.takeSample();
+
+      let steps = 0;
+      let worstBefore = 0;
+      while (sim.bodies.n === 3 && steps < 2000) {
+        worstBefore = Math.max(worstBefore, sim.ledger.error);
         sim.step();
-        twin.step();
+        steps++;
       }
+      expect(sim.bodies.n).toBe(2);
 
       // Two bodies fell onto each other from rest: their kinetic energy is gone…
       expect(Math.abs(sim.ledger.total - energyBefore)).toBeGreaterThan(0.1);
-      // …yet E − E₀ is exactly the integrator error the twin accumulated without merging.
-      const integratorError = twin.ledger.total - twin.ledger.reference;
-      expect(Math.abs(integratorError)).toBeGreaterThan(1e-6);
-      expect(sim.ledger.total - sim.ledger.reference).toBeCloseTo(integratorError, 12);
+      // …and none of it is error: the merged system is measured from its own energy.
+      expect(sim.ledger.reference).toBe(sim.ledger.total);
+      expect(sim.ledger.error).toBe(0);
+      // The error of the approach is not swept under the rug: the sample still reports its peak.
+      const sample = sim.takeSample();
+      expect(worstBefore).toBeGreaterThan(1e-6);
+      expect(sample.peak).toBeGreaterThanOrEqual(worstBefore);
+      expect(sample.events & SimEvent.Merge).toBe(SimEvent.Merge);
+
+      // From here on the graph shows the error of the remaining pair, which is small.
+      let worstAfter = 0;
+      for (let s = 0; s < 1000; s++) {
+        sim.step();
+        worstAfter = Math.max(worstAfter, sim.ledger.error);
+      }
+      expect(worstAfter).toBeGreaterThan(0);
+      expect(worstAfter).toBeLessThan(1e-4);
+    });
+
+    it('reads no error for the single body two merging stars leave behind', () => {
+      // The simplest merge demo, with the default parameters: two stars at rest.
+      const sim = new Simulation({ mergeEnabled: true });
+      sim.addBody(-0.5, 0, 0, 0, 1);
+      sim.addBody(0.5, 0, 0, 0, 1);
+      let steps = 0;
+      while (sim.bodies.n === 2 && steps < 2000) {
+        sim.step();
+        steps++;
+      }
+      expect(sim.bodies.n).toBe(1);
+      expect(sim.bodies.m[0]).toBe(2);
+      // One body at rest: E = 0, and the leftover of the approach must not read as 100 %.
+      for (let s = 0; s < 10; s++) sim.step();
+      expect(sim.ledger.total).toBe(0);
+      expect(sim.ledger.error).toBe(0);
+      const sample = sim.takeSample();
+      expect(sample.error).toBe(0);
+      expect(sample.relativeToReference).toBe(true);
+    });
+
+    it('never lets a merge raise the error in a cluster that merges down to one body', () => {
+      const sim = new Simulation({ mergeEnabled: true }, randomBodies(12, 4));
+      let merges = 0;
+      for (let s = 0; s < 40000 && sim.bodies.n > 1; s++) {
+        const count = sim.bodies.n;
+        sim.step();
+        if (sim.bodies.n < count) {
+          merges++;
+          expect(sim.ledger.error).toBe(0);
+        }
+      }
+      expect(merges).toBeGreaterThan(3);
+    });
+
+    it('merges bodies that would step over the merge zone: no tunnelling at any mass', () => {
+      // Head-on from rest with the default dt, ε and merge radius. The heavier
+      // the pair, the faster it closes: at m = 40 one step covers ~0.2, six
+      // times the merge zone, and the bodies used to fly through each other.
+      for (const m of [1, 4, 16, 40]) {
+        for (const separation of [0.5, 0.777, 1, 1.9]) {
+          const sim = new Simulation({ mergeEnabled: true });
+          sim.addBody(-separation / 2, 0, 0, 0, m);
+          sim.addBody(separation / 2, 0, 0, 0, m);
+          let steps = 0;
+          while (sim.bodies.n === 2 && steps < 5000) {
+            sim.step();
+            steps++;
+            // Still two bodies: they must not have swapped sides.
+            if (sim.bodies.n === 2) expect(sim.bodies.x[0]).toBeLessThan(sim.bodies.x[1]);
+          }
+          expect(sim.bodies.n).toBe(1);
+          expect(sim.bodies.x[0]).toBeCloseTo(0, 12);
+          expect(sim.bodies.vx[0]).toBeCloseTo(0, 12);
+        }
+      }
+    });
+
+    it('merges a fast body launched straight at another one', () => {
+      // Closing speed 6: 0.03 per step, the size of the merge radius itself.
+      for (const offset of [0, 0.011, 0.023, 0.034, 0.047]) {
+        const sim = new Simulation({ mergeEnabled: true });
+        sim.addBody(0, 0, 0, 0, 1);
+        sim.addBody(1 + offset, 0, -6, 0, 1);
+        let steps = 0;
+        while (sim.bodies.n === 2 && steps < 400) {
+          sim.step();
+          steps++;
+        }
+        expect(sim.bodies.n).toBe(1);
+        expect(sim.bodies.vx[0]).toBeCloseTo(-3, 12); // momentum −6 shared by mass 2
+      }
+    });
+
+    it('does not merge bodies that pass outside the merge radius', () => {
+      const sim = new Simulation({ mergeEnabled: true, mergeRadius: 0.03 });
+      sim.addBody(0, 0, 0, 0, 1);
+      sim.addBody(1, 0.3, -6, 0, 1); // too fast to be deflected much: misses by ~0.3
+      let closest = Number.POSITIVE_INFINITY;
+      for (let s = 0; s < 400; s++) {
+        sim.step();
+        closest = Math.min(closest, Math.hypot(sim.bodies.x[1] - sim.bodies.x[0], sim.bodies.y[1] - sim.bodies.y[0]));
+      }
+      expect(sim.bodies.n).toBe(2);
+      expect(closest).toBeGreaterThan(0.1);
+      expect(closest).toBeLessThan(0.35);
     });
 
     it('merges at once when it is switched on, or the radius grows, over a close pair', () => {

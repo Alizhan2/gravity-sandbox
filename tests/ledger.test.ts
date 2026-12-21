@@ -17,7 +17,12 @@ describe('energyError', () => {
   });
 
   it('is zero, not NaN, when there is no energy at all', () => {
-    expect(energyError(0, 0, 0, 0)).toEqual({ value: 0, relativeToReference: false });
+    expect(energyError(0, 0, 0, 0)).toEqual({ value: 0, relativeToReference: true });
+  });
+
+  it('is zero for a system with no energy scale, whatever the reference says', () => {
+    // One body at rest: T = U = 0. A leftover reference must not turn into a 100 % error.
+    expect(energyError(0, 0.05, 0, 0)).toEqual({ value: 0, relativeToReference: true });
   });
 });
 
@@ -41,6 +46,19 @@ describe('EnergyLedger', () => {
     expect(ledger.reference).toBeCloseTo(-6.01, 12);
     expect(ledger.total - ledger.reference).toBeCloseTo(0.01, 12);
     expect(ledger.error).toBeCloseTo(0.01 / 6.01, 12);
+  });
+
+  it('starts the measurement again on rereference, without forgetting the peak before it', () => {
+    const ledger = new EnergyLedger();
+    ledger.reset(1, -3);
+    ledger.observe(1.04, -3); // error 0.02 so far
+    ledger.rereference(0.5, -0.75); // what is left after the event: E = −0.25
+    expect(ledger.reference).toBe(-0.25);
+    expect(ledger.error).toBe(0);
+    ledger.observe(0.5005, -0.75);
+    expect(ledger.error).toBeCloseTo(0.002, 12); // relative to the new E₀, not 0.02 / 0.25
+    expect(ledger.takePeak()).toBeCloseTo(0.02, 12); // the peak before the event is still reported
+    expect(ledger.takePeak()).toBeCloseTo(0.002, 12);
   });
 
   it('holds the peak error between samples', () => {

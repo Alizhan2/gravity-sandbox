@@ -79,9 +79,4 @@ export class StepClock {
     }
     return done;
   }
-
-  /** Forgets the carried fraction (after a pause or when the tab comes back). */
-  reset(): void {
-    this.owed = 0;
-  }
 }

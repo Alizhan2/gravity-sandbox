@@ -3,7 +3,7 @@ import { kineticEnergy } from './energy';
 import { computeAccelerations, createForcePass } from './forces';
 import { leapfrogStep } from './integrator';
 import { EnergyLedger } from './ledger';
-import { mergeCloseBodies } from './merge';
+import { maxRelativeDrift, mergeCloseBodies } from './merge';
 
 export interface SimulationParams {
   /** Fixed integrator time step, in N-body time units. */
@@ -27,16 +27,22 @@ export const DEFAULT_PARAMS: Readonly<SimulationParams> = {
  * Things that change the energy (or the error level) without being integrator
  * error. They are reported with the energy samples so the graph can mark them.
  * Bit flags: several can happen between two samples.
+ *
+ * How each one is kept out of the error is the ledger's business: see
+ * EnergyLedger for why some move E₀ by the jump and others restart it.
  */
 export const SimEvent = {
-  /** New scene: the energy reference was reset. */
+  /** New scene: the energy reference and the history start again. */
   Reset: 1,
+  /** A body was added: E₀ moves by its energy. */
   BodyAdded: 2,
+  /** A body was removed: E₀ restarts at the energy of what is left. */
   BodyRemoved: 4,
+  /** Bodies merged: E₀ restarts at the energy of the merged system. */
   Merge: 8,
-  /** Softening length changed: a different potential, hence a different E. */
+  /** Softening length changed: a different potential; E₀ moves by the change of U. */
   Softening: 16,
-  /** Time step changed: E is continuous, but the error level is not. */
+  /** Time step changed: E is continuous, but the integrator is a new one; E₀ restarts. */
   TimeStep: 32,
 } as const;
 
@@ -46,7 +52,7 @@ export interface EnergySample {
   time: number;
   /** Total energy E = T + U. */
   energy: number;
-  /** Current relative energy error. */
+  /** Current relative energy error, measured since the last event that restarted E₀. */
   error: number;
   /** Largest relative error since the previous sample. */
   peak: number;
@@ -124,7 +130,8 @@ export class Simulation {
     // U came out of the force pass for free; T is one O(n) sweep.
     this.ledger.observe(kineticEnergy(bodies), pass.potential);
     // Positions and velocities are synchronised here, so merging is well defined.
-    this.resolveMerges();
+    // It acts on every pair that touched during the step, not only at its end.
+    this.resolveMerges(this.params.dt);
   }
 
   /** Adds a body. With merging on it may be absorbed at once by a body it lands on. */
@@ -136,12 +143,16 @@ export class Simulation {
 
   /** Removes body `i`; the last body takes its index. */
   removeBody(i: number): void {
-    this.edit(SimEvent.BodyRemoved, (bodies) => bodies.remove(i));
+    this.bodies.remove(i);
+    this.recompute();
+    this.ledger.rereference(kineticEnergy(this.bodies), this.pass.potential);
+    this.pendingEvents |= SimEvent.BodyRemoved;
   }
 
   /**
-   * Applies an arbitrary change to the bodies as a non-Hamiltonian event:
-   * accelerations are recomputed and the energy jump is moved into E₀.
+   * Applies an arbitrary change to the bodies as a non-Hamiltonian event that
+   * the system carries on through: accelerations are recomputed and the energy
+   * jump is moved into E₀.
    */
   edit(event: number, change: (bodies: Bodies) => void): void {
     change(this.bodies);
@@ -163,12 +174,14 @@ export class Simulation {
 
   /**
    * Changes the time step. State is synchronised between steps, so E does not
-   * jump; only the size of the error the integrator makes from here on does.
+   * jump, but from here on a different integrator is at work: the error is
+   * measured from this moment, so that it shows the error of the new step.
    */
   setDt(dt: number): void {
     checkPositive('dt', dt);
     if (dt === this.params.dt) return;
     this.params.dt = dt;
+    this.ledger.rereference(this.ledger.kinetic, this.ledger.potential);
     this.pendingEvents |= SimEvent.TimeStep;
   }
 
@@ -225,25 +238,34 @@ export class Simulation {
   /**
    * Merges every pair closer than the merge radius, if merging is on.
    *
+   * After a step (`sweepDt` = its length) "closer" means the closest approach
+   * during that step; after any other change it means the separation now.
+   *
    * The force pass already knows the smallest separation, so the common case
-   * (nothing to merge) costs one comparison. A merged body may land within the
-   * radius of a third one, hence the loop; it ends because every pass removes
-   * at least one body.
+   * (nothing to merge) costs one O(n) sweep and a comparison. A merged body
+   * may land within the radius of a third one, hence the loop; it ends because
+   * every pass removes at least one body.
    */
-  private resolveMerges(): void {
+  private resolveMerges(sweepDt = 0): void {
     const { bodies, pass, params } = this;
     if (!params.mergeEnabled) return;
-    const radius2 = params.mergeRadius * params.mergeRadius;
+    const radius = params.mergeRadius;
+    const radius2 = radius * radius;
+    // No pair can have touched during the step unless it ends it this close.
+    const reach = radius + (sweepDt > 0 ? maxRelativeDrift(bodies, sweepDt) : 0);
+    if (pass.minDist2 >= reach * reach) return;
+
     let removed = 0;
-    while (pass.minDist2 < radius2) {
-      const absorbed = mergeCloseBodies(bodies, params.mergeRadius);
-      if (absorbed === 0) break; // only massless pairs are that close
+    let absorbed = mergeCloseBodies(bodies, radius, sweepDt);
+    while (absorbed > 0) {
       removed += absorbed;
       this.recompute();
+      // The merged bodies have not moved since they were made: no sweep.
+      absorbed = pass.minDist2 < radius2 ? mergeCloseBodies(bodies, radius) : 0;
     }
     if (removed === 0) return;
     this.mergedCount += removed;
-    this.ledger.rebase(kineticEnergy(bodies), pass.potential);
+    this.ledger.rereference(kineticEnergy(bodies), pass.potential);
     this.pendingEvents |= SimEvent.Merge;
   }
 }

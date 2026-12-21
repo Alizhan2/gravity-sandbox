@@ -58,9 +58,6 @@ describe('StepClock', () => {
     expect(clock.lead).toBeCloseTo(0.5, 12);
     clock.tick(1 / 120, step);
     expect(clock.lead).toBeCloseTo(0, 12);
-    clock.tick(1 / 120, step);
-    clock.reset();
-    expect(clock.lead).toBe(0);
   });
 
   it('drops the backlog when steps are too slow, instead of spiralling', () => {
