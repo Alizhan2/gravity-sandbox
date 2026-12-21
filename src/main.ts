@@ -1,9 +1,13 @@
 import { StepClock } from './physics/clock';
 import { Simulation } from './physics/simulation';
-import { BODY_COUNT, INITIAL_PRESET, PRESETS, type Preset } from './presets';
+import { BODY_COUNT, PRESETS } from './presets';
 import { Canvas2DRenderer } from './render/canvas2d';
+import { Session, STAR_MASS } from './session';
+import { CameraControls } from './ui/cameraControls';
 import type { ControlGroup, ControlSpec } from './ui/controls';
+import { EnergyGraph } from './ui/energyGraph';
 import { FpsMeter, RateMeter } from './ui/fps';
+import { installHotkeys } from './ui/hotkeys';
 import { Panel } from './ui/panel';
 import { StarPlacer } from './ui/placement';
 
@@ -14,13 +18,8 @@ import { StarPlacer } from './ui/placement';
  */
 const ENERGY_SAMPLE_MS = 30;
 
-/** The camera shows a preset's view radius plus this much: nothing touches the edge of the window. */
-const VIEW_MARGIN = 1.1;
-
-/** A fresh 32-bit seed, for scenes that should differ from one click to the next. */
-function randomSeed(): number {
-  return Math.floor(Math.random() * 2 ** 32);
-}
+/** Range of the speed slider, in multiples of the base 60 steps per second. */
+const SPEED = { min: 0.125, max: 16 } as const;
 
 declare global {
   interface Window {
@@ -29,6 +28,7 @@ declare global {
       sim: Simulation;
       clock: StepClock;
       renderer: Canvas2DRenderer;
+      session: Session;
       /** Loads the preset with this id; a given seed makes the scene reproducible. */
       loadPreset: (id: string, seed?: number) => void;
     };
@@ -45,25 +45,54 @@ function start(): void {
   const sim = new Simulation();
   const clock = new StepClock();
   const renderer = new Canvas2DRenderer(canvas);
-  let paused = false;
+  const energyGraph = new EnergyGraph();
+  const session = new Session(sim, clock, renderer.camera, () => renderer.reset());
 
-  // The scene on screen: which preset built it, from which seed, for how many bodies.
-  let currentPreset = INITIAL_PRESET;
-  let currentSeed = 0;
-  let bodyCount: number = BODY_COUNT.initial;
-
-  /** Builds the preset's scene and makes it the simulation: bodies, parameters, clock speed and view. */
-  const loadPreset = (preset: Preset, seed: number): void => {
-    const scene = preset.build({ n: bodyCount, seed });
-    sim.load((bodies) => bodies.copyFrom(scene.bodies), {
-      dt: scene.dt,
-      eps: scene.eps,
-      mergeEnabled: scene.mergeEnabled,
-    });
-    clock.speed = scene.speed;
-    renderer.camera.fit(scene.viewRadius * VIEW_MARGIN);
-    currentPreset = preset;
-    currentSeed = seed;
+  const simulationControls: ControlGroup = {
+    title: 'Simulation',
+    columns: 3,
+    controls: [
+      {
+        kind: 'button',
+        id: 'ctl-pause',
+        hint: 'Pause or resume time (Space)',
+        label: () => (session.paused ? 'Resume' : 'Pause'),
+        pressed: () => session.paused,
+        onClick: () => session.togglePause(),
+      },
+      {
+        kind: 'button',
+        id: 'ctl-step',
+        hint: 'Advance exactly one time step dt (while paused)',
+        label: () => 'Step',
+        onClick: () => session.stepOnce(),
+        enabled: () => session.paused,
+      },
+      {
+        kind: 'button',
+        id: 'ctl-reset',
+        key: 'R',
+        hint: 'Start the current scene over from the same initial conditions (R)',
+        label: () => 'Reset',
+        onClick: () => session.reset(),
+      },
+      {
+        kind: 'slider',
+        id: 'ctl-speed',
+        label: 'Speed',
+        hint: 'Simulation speed: a multiple of 60 integrator steps per second.',
+        min: SPEED.min,
+        max: SPEED.max,
+        scale: 'log',
+        // Ten positions per doubling, so that 1× is one of them.
+        positions: 70,
+        suffix: '×',
+        get: () => clock.speed,
+        set: (speed) => {
+          clock.speed = speed;
+        },
+      },
+    ],
   };
 
   const presetControls: ControlGroup = {
@@ -71,37 +100,33 @@ function start(): void {
     columns: 2,
     controls: [
       ...PRESETS.map(
-        (preset): ControlSpec => ({
+        (preset, index): ControlSpec => ({
           kind: 'button',
           id: `preset-${preset.id}`,
-          hint: preset.hint,
+          key: String(index + 1),
+          hint: `${preset.hint} Press again for a new random draw.`,
           label: () => preset.name,
-          pressed: () => currentPreset === preset,
-          // A fresh seed per click: pressing the button again deals a new cluster.
-          onClick: () => loadPreset(preset, randomSeed()),
+          pressed: () => session.preset === preset,
+          onClick: () => session.loadPreset(preset),
         }),
       ),
       {
         kind: 'slider',
         id: 'ctl-bodies',
         label: 'Bodies N',
-        hint: 'Number of bodies in the Plummer cluster and the galaxy collision.',
+        hint: 'Number of bodies in the Plummer cluster and the galaxy collision; applied at once to those scenes.',
         min: BODY_COUNT.min,
         max: BODY_COUNT.max,
         step: BODY_COUNT.step,
         scale: 'linear',
-        get: () => bodyCount,
-        set: (n) => {
-          bodyCount = n;
-          // Same seed: the scene is redrawn at the new size, not reshuffled, while the slider moves.
-          if (currentPreset.usesBodyCount) loadPreset(currentPreset, currentSeed);
-        },
+        get: () => session.bodyCount,
+        set: (n) => session.setBodyCount(n),
       },
     ],
   };
 
-  const physicsControls: ControlGroup = {
-    title: 'Physics',
+  const parameterControls: ControlGroup = {
+    title: 'Parameters',
     controls: [
       {
         kind: 'slider',
@@ -127,6 +152,35 @@ function start(): void {
         set: (eps) => sim.setEps(eps),
       },
       {
+        kind: 'slider',
+        id: 'ctl-mass',
+        label: 'New star mass',
+        hint: 'Mass of the stars you place with the mouse.',
+        min: STAR_MASS.min,
+        max: STAR_MASS.max,
+        scale: 'log',
+        get: () => session.starMass,
+        set: (mass) => {
+          session.starMass = mass;
+        },
+      },
+    ],
+  };
+
+  const optionControls: ControlGroup = {
+    title: 'Options',
+    controls: [
+      {
+        kind: 'toggle',
+        id: 'ctl-trails',
+        label: 'Trails',
+        hint: 'Leave a fading trail behind every star.',
+        get: () => renderer.trails,
+        set: (on) => {
+          renderer.trails = on;
+        },
+      },
+      {
         kind: 'toggle',
         id: 'ctl-merge',
         label: 'Merge on contact',
@@ -144,28 +198,81 @@ function start(): void {
         scale: 'log',
         get: () => sim.mergeRadius,
         set: (radius) => sim.setMergeRadius(radius),
-        enabled: () => sim.mergeEnabled,
+        visible: () => sim.mergeEnabled,
       },
       {
-        kind: 'button',
-        id: 'ctl-pause',
-        label: () => (paused ? 'Resume' : 'Pause'),
-        pressed: () => paused,
-        onClick: () => {
-          paused = !paused;
+        kind: 'toggle',
+        id: 'ctl-color',
+        label: 'Color by speed',
+        hint: 'Blue for slow stars, white for typical ones, orange for fast ones.',
+        get: () => renderer.colorBySpeed,
+        set: (on) => {
+          renderer.colorBySpeed = on;
+        },
+      },
+      {
+        kind: 'toggle',
+        id: 'ctl-energy-graph',
+        label: 'Energy graph',
+        hint: 'Show the relative energy error over time.',
+        get: () => energyGraph.visible,
+        set: (on) => {
+          energyGraph.visible = on;
         },
       },
     ],
   };
 
-  const panel = new Panel(uiRoot, [presetControls, physicsControls]);
-  const fpsMeter = new FpsMeter();
-  const stepRate = new RateMeter();
-  const placer = new StarPlacer(canvas, renderer.camera, (x, y, vx, vy, m) => {
-    sim.addBody(x, y, vx, vy, m);
-  });
+  const cameraControlsGroup: ControlGroup = {
+    title: 'Camera',
+    controls: [
+      {
+        kind: 'button',
+        id: 'ctl-center',
+        key: 'C',
+        hint: 'Frame all the bodies: their centre of mass and the circle that holds most of them (C)',
+        label: () => 'Center',
+        onClick: () => session.center(),
+      },
+    ],
+  };
 
-  loadPreset(INITIAL_PRESET, randomSeed());
+  const panel = new Panel(
+    uiRoot,
+    [simulationControls, presetControls, parameterControls, optionControls, cameraControlsGroup],
+    energyGraph,
+  );
+
+  const cameraControls = new CameraControls(canvas, renderer.camera);
+  const placer = new StarPlacer(
+    canvas,
+    renderer.camera,
+    (x, y, vx, vy, m) => sim.addBody(x, y, vx, vy, m),
+    () => session.starMass,
+    (event) => cameraControls.claims(event),
+  );
+  installHotkeys(
+    {
+      togglePause: () => {
+        session.togglePause();
+        panel.sync();
+      },
+      reset: () => {
+        session.reset();
+        panel.sync();
+      },
+      center: () => session.center(),
+      loadPreset: (index) => {
+        const preset = PRESETS[index];
+        if (!preset) return;
+        session.loadPreset(preset);
+        panel.sync();
+      },
+    },
+    cameraControls,
+  );
+
+  session.loadPreset(session.preset);
   panel.sync();
 
   if (import.meta.env.DEV) {
@@ -173,10 +280,11 @@ function start(): void {
       sim,
       clock,
       renderer,
-      loadPreset: (id, seed = randomSeed()) => {
+      session,
+      loadPreset: (id, seed) => {
         const preset = PRESETS.find((candidate) => candidate.id === id);
         if (!preset) throw new RangeError(`No preset with id "${id}"`);
-        loadPreset(preset, seed);
+        session.loadPreset(preset, seed);
         panel.sync();
       },
     };
@@ -201,18 +309,19 @@ function start(): void {
 
     // The clock decides how many fixed steps this frame owes; dt never depends on the frame time.
     // Empty space has nothing to integrate: time starts with the first star.
-    const idle = paused || sim.bodies.n === 0;
-    const steps = idle ? 0 : clock.tick(elapsed, () => sim.step());
+    const steps = session.idle ? 0 : clock.tick(elapsed, () => sim.step());
     stepRate.add(steps, now);
 
-    renderer.render(sim.bodies, clock.lead * sim.dt, placer.preview());
+    // While time stands still the bodies are drawn where they are, not extrapolated.
+    const lead = session.idle ? 0 : clock.lead * sim.dt;
+    renderer.render(sim.bodies, { now, time: sim.time + lead, lead }, placer.preview());
 
     // One graph point per sampling interval, and only when something happened.
     const changed = sim.stepCount !== energySampledStep || sim.events !== 0;
     if (changed && now - energySampledAt >= ENERGY_SAMPLE_MS) {
       energySampledAt = now;
       energySampledStep = sim.stepCount;
-      panel.energyGraph.push(sim.takeSample());
+      energyGraph.push(sim.takeSample());
     }
 
     fpsMeter.tick(now);
@@ -221,8 +330,13 @@ function start(): void {
       bodies: sim.bodies.n,
       time: sim.time,
       stepsPerSecond: stepRate.rate,
+      targetStepsPerSecond: clock.stepsPerSecond,
+      running: !session.idle,
     });
   };
+
+  const fpsMeter = new FpsMeter();
+  const stepRate = new RateMeter();
   requestAnimationFrame(frame);
 }
 

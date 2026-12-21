@@ -11,6 +11,8 @@ interface BaseSpec {
   hint?: string;
   /** The control is greyed out while this returns false. */
   enabled?: () => boolean;
+  /** The control is hidden while this returns false. */
+  visible?: () => boolean;
 }
 
 export interface SliderSpec extends BaseSpec {
@@ -26,6 +28,10 @@ export interface SliderSpec extends BaseSpec {
    * are rounded to three significant digits.
    */
   step?: number;
+  /** Positions of the slider when it has no `step` (default 1000): sets which values it can land on exactly. */
+  positions?: number;
+  /** Appended to the readout, e.g. "×". */
+  suffix?: string;
   /**
    * The lowest position stands for exactly 0, which a log scale cannot reach
    * (softening switched off: point masses).
@@ -46,6 +52,8 @@ export interface ButtonSpec extends BaseSpec {
   kind: 'button';
   /** Read on every sync, so the caption can follow the state ("Pause" / "Resume"). */
   label: () => string;
+  /** Keyboard shortcut, shown on the button: a key name like "R" or "1". */
+  key?: string;
   /** For a two-state button: whether it is currently "on". */
   pressed?: () => boolean;
   onClick: () => void;
@@ -56,7 +64,7 @@ export type ControlSpec = SliderSpec | ToggleSpec | ButtonSpec;
 export interface ControlGroup {
   title: string;
   /** Buttons are laid out in this many columns (default 1); other controls take the full width. */
-  columns?: 1 | 2;
+  columns?: 1 | 2 | 3;
   controls: ControlSpec[];
 }
 
@@ -103,7 +111,7 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
     spec.scale === 'log'
       ? Math.log(value / spec.min) / Math.log(spec.max / spec.min)
       : (value - spec.min) / (spec.max - spec.min);
-  const positions = spec.step ? Math.round((spec.max - spec.min) / spec.step) : SLIDER_STEPS;
+  const positions = spec.step ? Math.round((spec.max - spec.min) / spec.step) : (spec.positions ?? SLIDER_STEPS);
 
   const element = document.createElement('div');
   element.className = 'control control-slider';
@@ -151,7 +159,7 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
         // ... unless the bottom means 0 and the value is not: then the first notch above it.
         input.value = String(spec.zeroAtMin && value > 0 ? Math.max(1, position) : position);
       }
-      const text = formatValue(value);
+      const text = formatValue(value) + (spec.suffix ?? '');
       if (output.textContent !== text) output.textContent = text;
       input.setAttribute('aria-valuetext', text);
       setEnabled(element, input, spec);
@@ -171,6 +179,7 @@ function createToggle(spec: ToggleSpec, changed: () => void): Control {
     spec.set(input.checked);
     changed();
   });
+  input.addEventListener('click', releaseFocusAfterMouse);
 
   const caption = document.createElement('span');
   caption.textContent = spec.label;
@@ -191,15 +200,25 @@ function createButton(spec: ButtonSpec, changed: () => void): Control {
   button.id = spec.id;
   button.className = 'control control-button';
   if (spec.hint) button.title = spec.hint;
-  button.addEventListener('click', () => {
+  button.addEventListener('click', (event) => {
     spec.onClick();
     changed();
+    releaseFocusAfterMouse(event);
   });
+
+  const caption = document.createElement('span');
+  if (spec.key) {
+    const key = document.createElement('kbd');
+    key.textContent = spec.key;
+    button.setAttribute('aria-keyshortcuts', spec.key);
+    button.append(key);
+  }
+  button.append(caption);
   return {
     element: button,
     sync: () => {
       const text = spec.label();
-      if (button.textContent !== text) button.textContent = text;
+      if (caption.textContent !== text) caption.textContent = text;
       if (spec.pressed) button.setAttribute('aria-pressed', String(spec.pressed()));
       setEnabled(button, button, spec);
     },
@@ -210,4 +229,16 @@ function setEnabled(element: HTMLElement, input: HTMLInputElement | HTMLButtonEl
   const enabled = spec.enabled ? spec.enabled() : true;
   input.disabled = !enabled;
   element.classList.toggle('is-disabled', !enabled);
+  element.hidden = spec.visible ? !spec.visible() : false;
+}
+
+/**
+ * After a mouse click a button or check box would keep the keyboard focus, and
+ * the next Space would press it again instead of pausing. Keyboard users
+ * (click events with detail 0) keep their focus.
+ */
+function releaseFocusAfterMouse(event: Event): void {
+  if (event instanceof MouseEvent && event.detail > 0 && event.currentTarget instanceof HTMLElement) {
+    event.currentTarget.blur();
+  }
 }

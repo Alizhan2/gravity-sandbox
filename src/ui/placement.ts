@@ -13,9 +13,6 @@ import type { LaunchPreview } from '../render/canvas2d';
  */
 export const LAUNCH_SPEED_PER_UNIT = 1;
 
-/** Mass of a hand-placed star, in N-body mass units. */
-export const PLACED_STAR_MASS = 1;
-
 /**
  * Pointer travel, in CSS pixels, below which a press-and-release is a click
  * (star at rest) rather than a launch. Absorbs trackpad and finger jitter.
@@ -36,7 +33,8 @@ interface Drag {
 
 /**
  * Pointer tool that places stars: a click drops a star at rest, a drag launches
- * it with a velocity proportional to the drag vector.
+ * it with a velocity proportional to the drag vector. The star's mass is read
+ * when it is released, so the slider can be moved mid-drag.
  */
 export class StarPlacer {
   private drag: Drag | null = null;
@@ -46,6 +44,9 @@ export class StarPlacer {
     private readonly canvas: HTMLCanvasElement,
     private readonly camera: Camera,
     private readonly placeStar: PlaceStar,
+    private readonly mass: () => number,
+    /** True for a press that belongs to another tool (camera pan) and must not start a star. */
+    private readonly isClaimed: (event: PointerEvent) => boolean,
   ) {
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
@@ -72,7 +73,7 @@ export class StarPlacer {
 
   private readonly onPointerDown = (event: PointerEvent): void => {
     // One placement at a time, primary button / first finger only.
-    if (this.drag || !event.isPrimary || event.button !== 0) return;
+    if (this.drag || !event.isPrimary || event.button !== 0 || this.isClaimed(event)) return;
     event.preventDefault();
     // Keep receiving moves and the release even if the cursor leaves the window.
     this.canvas.setPointerCapture(event.pointerId);
@@ -104,7 +105,7 @@ export class StarPlacer {
     if (!launch) return;
     // Inside the click slop the star is placed at rest.
     const k = launch.speed === 0 ? 0 : LAUNCH_SPEED_PER_UNIT;
-    this.placeStar(launch.x, launch.y, k * (launch.tipX - launch.x), k * (launch.tipY - launch.y), PLACED_STAR_MASS);
+    this.placeStar(launch.x, launch.y, k * (launch.tipX - launch.x), k * (launch.tipY - launch.y), this.mass());
   };
 
   /** The gesture was taken away (system gesture, context menu…): place nothing. */

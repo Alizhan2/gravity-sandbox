@@ -100,6 +100,17 @@ export class EnergyGraph {
     this.setQuantity(true);
   }
 
+  /** Whether the graph is on screen. History is still collected while it is hidden. */
+  get visible(): boolean {
+    return !this.element.hidden;
+  }
+
+  set visible(on: boolean) {
+    if (on === this.visible) return;
+    this.element.hidden = !on;
+    if (on) this.draw();
+  }
+
   /** Appends a sample to the history and redraws. */
   push(sample: EnergySample): void {
     // A new scene has nothing to do with the old curve.
@@ -116,7 +127,7 @@ export class EnergyGraph {
     this.setQuantity(sample.relativeToReference);
     setText(this.errorValue, formatError(sample.error));
     setText(this.energyValue, formatEnergy(sample.energy));
-    this.draw();
+    if (this.visible) this.draw();
   }
 
   /** Names the plotted quantity: the fallback normalisation is shown when E₀ ≈ 0. */

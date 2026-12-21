@@ -6,10 +6,17 @@
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
+/* display: flex / grid on a control would otherwise win over the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
   overflow: hidden;
+  /* A trackpad swipe must not navigate back, or rubber-band the page. */
+  overscroll-behavior: none;
   color: var(--text);
   font: 12px/1.5 var(--font-mono);
   -webkit-font-smoothing: antialiased;
@@ -30,6 +37,14 @@ body {
 
 /* Overlay for all DOM UI. It never intercepts pointer input itself; interactive
    children opt back in with pointer-events: auto. */
+#sim.pan-ready {
+  cursor: grab;
+}
+
+#sim.panning {
+  cursor: grabbing;
+}
+
 #ui {
   position: fixed;
   inset: 0;
@@ -61,44 +76,135 @@ body {
 }
 
 .hud,
-.controls,
+.panel,
 .energy {
   border: 1px solid rgb(255 255 255 / 8%);
   border-radius: 8px;
   background: rgb(10 12 20 / 72%);
 }
 
-/* ---- Controls (top-right) ---- */
+.hud dd.behind {
+  color: #ffb36b;
+}
 
-.controls {
+/* ---- Control panel (right, collapsible) ---- */
+
+.panel {
+  --panel-top: max(12px, env(safe-area-inset-top));
   position: absolute;
-  top: max(12px, env(safe-area-inset-top));
+  top: var(--panel-top);
   right: max(12px, env(safe-area-inset-right));
   box-sizing: border-box;
-  width: min(320px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  width: min(352px, calc(100vw - 24px));
+  max-height: calc(100dvh - var(--panel-top) - 12px);
   padding: 8px 12px 12px;
   pointer-events: auto;
 }
 
-.controls section {
+.panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel h1 {
+  margin: 0;
+  color: var(--text-dim);
+  font: inherit;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.panel-toggle {
   display: grid;
-  gap: 8px;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px -6px -4px 0;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 6%);
+  color: var(--text);
+  cursor: pointer;
 }
 
-.controls section + section {
-  margin-top: 14px;
+.panel-toggle:hover {
+  background: rgb(255 255 255 / 12%);
 }
 
-/* Buttons side by side; the title and the wider controls span both columns. */
-.controls section.two-columns {
-  grid-template-columns: 1fr 1fr;
+.panel-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-.two-columns > :not(.control-button) {
+/* A chevron pointing at the edge the panel hides in; it flips when collapsed. */
+.panel-toggle::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-left: -3px;
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  transform: rotate(-45deg);
+}
+
+.panel.collapsed .panel-toggle::before {
+  margin-left: 3px;
+  transform: rotate(135deg);
+}
+
+/* Collapsed, only the button is left: the rest of the corner belongs to the canvas again. */
+.panel.collapsed {
+  width: auto;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  pointer-events: none;
+}
+
+.panel.collapsed h1 {
+  display: none;
+}
+
+.panel.collapsed .panel-toggle {
+  margin: 0;
+  background: rgb(10 12 20 / 72%);
+  pointer-events: auto;
+}
+
+.panel-body {
+  margin-top: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.panel section {
+  display: grid;
+  gap: 6px;
+}
+
+.panel section + section {
+  margin-top: 10px;
+}
+
+/* Buttons side by side; the title and the wider controls span all columns. */
+.panel section.columns-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.panel section.columns-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.panel section[class^='columns-'] > :not(.control-button) {
   grid-column: 1 / -1;
 }
 
-.controls h2 {
+.panel h2 {
   margin: 0;
   color: var(--text-dim);
   font: inherit;
@@ -138,10 +244,13 @@ body {
 }
 
 .control-button {
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
   padding: 5px 6px;
   white-space: nowrap;
-  text-overflow: ellipsis;
   border: 1px solid rgb(255 255 255 / 16%);
   border-radius: 6px;
   background: rgb(255 255 255 / 6%);
@@ -150,13 +259,33 @@ body {
   cursor: pointer;
 }
 
-.control-button:hover {
+.control-button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.control-button:hover:not(:disabled) {
   background: rgb(255 255 255 / 12%);
 }
 
 .control-button[aria-pressed='true'] {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.control-button:disabled {
+  cursor: default;
+}
+
+kbd {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 3px;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10px;
+  line-height: 14px;
 }
 
 .control :focus-visible,
@@ -167,6 +296,22 @@ body {
 
 .control.is-disabled {
   opacity: 0.4;
+}
+
+/* Hotkey legend: two columns of key cap + action. */
+.legend dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.legend dl > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 /* ---- Footer: energy graph (bottom-left) and usage hint ---- */
@@ -254,10 +399,10 @@ body {
   }
 }
 
-/* Phones: the controls would cover the stats, so they go below them. */
+/* Phones: the panel would cover the stats, so they go below them. */
 @media (max-width: 520px) {
-  .controls {
-    top: calc(max(12px, env(safe-area-inset-top)) + 100px);
+  .panel {
+    --panel-top: calc(max(12px, env(safe-area-inset-top)) + 100px);
   }
 }
 
