@@ -16,6 +16,26 @@ describe('Camera', () => {
     expect(camera.worldToScreenY(0)).toBe(200);
   });
 
+  it('fit() centres the origin and shows a circle of the given radius on the shorter side', () => {
+    const camera = new Camera();
+    camera.setViewport(1200, 800);
+    camera.cx = 5;
+    camera.cy = -3;
+    camera.fit(2);
+
+    expect(camera.worldToScreenX(0)).toBe(600);
+    expect(camera.worldToScreenY(0)).toBe(400);
+    // The circle touches the top and bottom edges and leaves room at the sides.
+    expect(camera.worldToScreenY(2)).toBe(0);
+    expect(camera.worldToScreenY(-2)).toBe(800);
+    expect(camera.worldToScreenX(2)).toBe(1000);
+
+    camera.setViewport(400, 900);
+    camera.fit(2);
+    expect(camera.worldToScreenX(-2)).toBe(0);
+    expect(camera.worldToScreenX(2)).toBe(400);
+  });
+
   it('screenToWorld inverts worldToScreen', () => {
     const camera = new Camera();
     camera.setViewport(1280, 720);

@@ -90,13 +90,7 @@ export class Simulation {
 
   constructor(params: Partial<SimulationParams> = {}, bodies: Bodies = new Bodies()) {
     this.bodies = bodies;
-    this.params = { ...DEFAULT_PARAMS };
-    if (params.dt !== undefined) this.params.dt = checkPositive('dt', params.dt);
-    if (params.eps !== undefined) this.params.eps = checkNonNegative('eps', params.eps);
-    if (params.mergeRadius !== undefined) {
-      this.params.mergeRadius = checkNonNegative('mergeRadius', params.mergeRadius);
-    }
-    if (params.mergeEnabled !== undefined) this.params.mergeEnabled = params.mergeEnabled;
+    this.params = { ...DEFAULT_PARAMS, ...validated(params) };
     this.restart();
   }
 
@@ -163,10 +157,12 @@ export class Simulation {
   }
 
   /**
-   * Replaces the scene: clears the bodies, lets `fill` write new ones, and
+   * Replaces the scene: clears the bodies, lets `fill` write new ones, applies
+   * the parameters the scene comes with (the others keep their values), and
    * restarts time and the energy reference.
    */
-  load(fill: (bodies: Bodies) => void): void {
+  load(fill: (bodies: Bodies) => void, params: Partial<SimulationParams> = {}): void {
+    Object.assign(this.params, validated(params));
     this.bodies.clear();
     fill(this.bodies);
     this.restart();
@@ -268,6 +264,16 @@ export class Simulation {
     this.ledger.rereference(kineticEnergy(bodies), pass.potential);
     this.pendingEvents |= SimEvent.Merge;
   }
+}
+
+/** The given parameters, checked; throws before anything has been changed. */
+function validated(params: Partial<SimulationParams>): Partial<SimulationParams> {
+  const checked: Partial<SimulationParams> = {};
+  if (params.dt !== undefined) checked.dt = checkPositive('dt', params.dt);
+  if (params.eps !== undefined) checked.eps = checkNonNegative('eps', params.eps);
+  if (params.mergeRadius !== undefined) checked.mergeRadius = checkNonNegative('mergeRadius', params.mergeRadius);
+  if (params.mergeEnabled !== undefined) checked.mergeEnabled = params.mergeEnabled;
+  return checked;
 }
 
 function checkPositive(name: string, value: number): number {

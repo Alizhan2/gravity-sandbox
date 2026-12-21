@@ -81,6 +81,35 @@ describe('Simulation', () => {
     expectConsistent(sim);
   });
 
+  it('load() applies the parameters a scene comes with and leaves the others alone', () => {
+    const sim = new Simulation({ dt: 0.01, eps: 0.1, mergeEnabled: true, mergeRadius: 0.2 }, randomBodies(4, 3));
+    for (let s = 0; s < 5; s++) sim.step();
+    sim.takeSample();
+
+    sim.load(
+      (bodies) => {
+        bodies.add(-0.5, 0, 0, -0.5, 1);
+        bodies.add(0.5, 0, 0, 0.5, 1);
+      },
+      { dt: 0.002, eps: 0, mergeEnabled: false },
+    );
+    expect(sim.dt).toBe(0.002);
+    expect(sim.eps).toBe(0);
+    expect(sim.mergeEnabled).toBe(false);
+    expect(sim.mergeRadius).toBe(0.2);
+    expect(sim.time).toBe(0);
+    expect(sim.events).toBe(SimEvent.Reset);
+    // The energy reference is that of the new scene under the new softening: −1/1 + 2·⅛.
+    expect(sim.ledger.reference).toBeCloseTo(-0.75, 14);
+    expect(sim.ledger.error).toBe(0);
+    expectConsistent(sim);
+
+    // A bad parameter is refused before the scene is touched.
+    expect(() => sim.load(() => {}, { dt: -1 })).toThrow(RangeError);
+    expect(sim.bodies.n).toBe(2);
+    expect(sim.dt).toBe(0.002);
+  });
+
   it('gives the same trajectory as restarting from the same state (one force pass per step is enough)', () => {
     const a = new Simulation({ dt: 0.01, eps: 0.1 }, randomBodies(8, 21));
     const b = new Simulation({ dt: 0.01, eps: 0.1 }, randomBodies(8, 21));

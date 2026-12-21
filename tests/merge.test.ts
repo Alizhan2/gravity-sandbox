@@ -4,7 +4,8 @@ import { centerOfMass, totalMass, totalMomentum } from '../src/physics/energy';
 import { computeAccelerations, createForcePass } from '../src/physics/forces';
 import { leapfrogStep } from '../src/physics/integrator';
 import { maxRelativeDrift, mergeCloseBodies, sweptDistance2 } from '../src/physics/merge';
-import { randomBodies, rng } from './helpers';
+import { mulberry32 } from '../src/presets/random';
+import { randomBodies } from './helpers';
 
 function row(bodies: Bodies, i: number): number[] {
   return [bodies.x[i], bodies.y[i], bodies.vx[i], bodies.vy[i], bodies.m[i]];
@@ -52,7 +53,7 @@ describe('mergeCloseBodies', () => {
 
   it('gives the same result whatever the order of the bodies', () => {
     // Clumpy enough for several multi-body groups, with bystanders in between.
-    const random = rng(123);
+    const random = mulberry32(123);
     const source: number[][] = [];
     for (let i = 0; i < 40; i++) {
       source.push([random(), random(), random() - 0.5, random() - 0.5, 0.5 + random()]);
@@ -131,7 +132,7 @@ describe('sweptDistance2', () => {
   });
 
   it('agrees with a brute-force scan of the segment', () => {
-    const random = rng(7);
+    const random = mulberry32(7);
     for (let k = 0; k < 200; k++) {
       const [dx, dy, wx, wy] = [random() - 0.5, random() - 0.5, 4 * random() - 2, 4 * random() - 2];
       const dt = 0.1 + random();
@@ -196,7 +197,7 @@ describe('swept merging', () => {
     // Heavy bodies and a long step: the kicks dominate the velocities, so the
     // drift velocity recovered from the end state really is put to the test.
     const [dt, radius] = [0.02, 0.04];
-    const random = rng(11);
+    const random = mulberry32(11);
     const bodies = new Bodies(40);
     for (let i = 0; i < 40; i++) bodies.add(random(), random(), random() - 0.5, random() - 0.5, 2 + 6 * random());
     const start = new Bodies(bodies.capacity, bodies.buffer.slice(0), bodies.n);

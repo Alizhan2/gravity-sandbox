@@ -1,8 +1,8 @@
 import { StepClock } from './physics/clock';
 import { Simulation } from './physics/simulation';
-import { emptyPreset, type Preset } from './presets';
+import { BODY_COUNT, INITIAL_PRESET, PRESETS, type Preset } from './presets';
 import { Canvas2DRenderer } from './render/canvas2d';
-import type { ControlGroup } from './ui/controls';
+import type { ControlGroup, ControlSpec } from './ui/controls';
 import { FpsMeter, RateMeter } from './ui/fps';
 import { Panel } from './ui/panel';
 import { StarPlacer } from './ui/placement';
@@ -14,10 +14,24 @@ import { StarPlacer } from './ui/placement';
  */
 const ENERGY_SAMPLE_MS = 30;
 
+/** The camera shows a preset's view radius plus this much: nothing touches the edge of the window. */
+const VIEW_MARGIN = 1.1;
+
+/** A fresh 32-bit seed, for scenes that should differ from one click to the next. */
+function randomSeed(): number {
+  return Math.floor(Math.random() * 2 ** 32);
+}
+
 declare global {
   interface Window {
     /** Development-only handle for poking at the simulation from the console. */
-    __sandbox?: { sim: Simulation; clock: StepClock; renderer: Canvas2DRenderer };
+    __sandbox?: {
+      sim: Simulation;
+      clock: StepClock;
+      renderer: Canvas2DRenderer;
+      /** Loads the preset with this id; a given seed makes the scene reproducible. */
+      loadPreset: (id: string, seed?: number) => void;
+    };
   }
 }
 
@@ -32,6 +46,59 @@ function start(): void {
   const clock = new StepClock();
   const renderer = new Canvas2DRenderer(canvas);
   let paused = false;
+
+  // The scene on screen: which preset built it, from which seed, for how many bodies.
+  let currentPreset = INITIAL_PRESET;
+  let currentSeed = 0;
+  let bodyCount: number = BODY_COUNT.initial;
+
+  /** Builds the preset's scene and makes it the simulation: bodies, parameters, clock speed and view. */
+  const loadPreset = (preset: Preset, seed: number): void => {
+    const scene = preset.build({ n: bodyCount, seed });
+    sim.load((bodies) => bodies.copyFrom(scene.bodies), {
+      dt: scene.dt,
+      eps: scene.eps,
+      mergeEnabled: scene.mergeEnabled,
+    });
+    clock.speed = scene.speed;
+    renderer.camera.fit(scene.viewRadius * VIEW_MARGIN);
+    currentPreset = preset;
+    currentSeed = seed;
+  };
+
+  const presetControls: ControlGroup = {
+    title: 'Presets',
+    columns: 2,
+    controls: [
+      ...PRESETS.map(
+        (preset): ControlSpec => ({
+          kind: 'button',
+          id: `preset-${preset.id}`,
+          hint: preset.hint,
+          label: () => preset.name,
+          pressed: () => currentPreset === preset,
+          // A fresh seed per click: pressing the button again deals a new cluster.
+          onClick: () => loadPreset(preset, randomSeed()),
+        }),
+      ),
+      {
+        kind: 'slider',
+        id: 'ctl-bodies',
+        label: 'Bodies N',
+        hint: 'Number of bodies in the Plummer cluster and the galaxy collision.',
+        min: BODY_COUNT.min,
+        max: BODY_COUNT.max,
+        step: BODY_COUNT.step,
+        scale: 'linear',
+        get: () => bodyCount,
+        set: (n) => {
+          bodyCount = n;
+          // Same seed: the scene is redrawn at the new size, not reshuffled, while the slider moves.
+          if (currentPreset.usesBodyCount) loadPreset(currentPreset, currentSeed);
+        },
+      },
+    ],
+  };
 
   const physicsControls: ControlGroup = {
     title: 'Physics',
@@ -51,10 +118,11 @@ function start(): void {
         kind: 'slider',
         id: 'ctl-eps',
         label: 'Softening ε',
-        hint: 'Plummer softening length: gravity is weakened at separations below ε.',
+        hint: 'Plummer softening length: gravity is weakened at separations below ε. Far left is ε = 0: point masses.',
         min: 1e-3,
         max: 1,
         scale: 'log',
+        zeroAtMin: true,
         get: () => sim.eps,
         set: (eps) => sim.setEps(eps),
       },
@@ -90,20 +158,29 @@ function start(): void {
     ],
   };
 
-  const panel = new Panel(uiRoot, [physicsControls]);
+  const panel = new Panel(uiRoot, [presetControls, physicsControls]);
   const fpsMeter = new FpsMeter();
   const stepRate = new RateMeter();
   const placer = new StarPlacer(canvas, renderer.camera, (x, y, vx, vy, m) => {
     sim.addBody(x, y, vx, vy, m);
   });
 
-  const loadPreset = (preset: Preset): void => {
-    sim.load((bodies) => preset.apply(bodies));
-    panel.sync();
-  };
-  loadPreset(emptyPreset);
+  loadPreset(INITIAL_PRESET, randomSeed());
+  panel.sync();
 
-  if (import.meta.env.DEV) window.__sandbox = { sim, clock, renderer };
+  if (import.meta.env.DEV) {
+    window.__sandbox = {
+      sim,
+      clock,
+      renderer,
+      loadPreset: (id, seed = randomSeed()) => {
+        const preset = PRESETS.find((candidate) => candidate.id === id);
+        if (!preset) throw new RangeError(`No preset with id "${id}"`);
+        loadPreset(preset, seed);
+        panel.sync();
+      },
+    };
+  }
 
   let lastFrame = Number.NaN;
   let energySampledAt = Number.NEGATIVE_INFINITY;

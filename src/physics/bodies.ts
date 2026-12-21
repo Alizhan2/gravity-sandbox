@@ -96,6 +96,16 @@ export class Bodies {
     this.n = 0;
   }
 
+  /** Replaces the contents with a copy of `source`; the two stores stay independent. */
+  copyFrom(source: Bodies): void {
+    // Nothing of the old contents survives, so there is nothing to carry over when growing.
+    this.n = 0;
+    this.reserve(source.n);
+    const from = source.fields();
+    this.fields().forEach((field, k) => field.set(from[k].subarray(0, source.n)));
+    this.n = source.n;
+  }
+
   /**
    * Ensures room for at least `minCapacity` bodies. Growing allocates a new
    * buffer of the same kind (shared stays shared) and copies the live bodies.

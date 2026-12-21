@@ -20,6 +20,17 @@ export interface SliderSpec extends BaseSpec {
   max: number;
   /** 'log' spreads the range evenly in decades; it needs min > 0. */
   scale: 'linear' | 'log';
+  /**
+   * Linear sliders only: the value moves in multiples of `step` from `min`
+   * (use it for counts). Without it the range has 1000 positions and values
+   * are rounded to three significant digits.
+   */
+  step?: number;
+  /**
+   * The lowest position stands for exactly 0, which a log scale cannot reach
+   * (softening switched off: point masses).
+   */
+  zeroAtMin?: boolean;
   get: () => number;
   set: (value: number) => void;
 }
@@ -44,6 +55,8 @@ export type ControlSpec = SliderSpec | ToggleSpec | ButtonSpec;
 
 export interface ControlGroup {
   title: string;
+  /** Buttons are laid out in this many columns (default 1); other controls take the full width. */
+  columns?: 1 | 2;
   controls: ControlSpec[];
 }
 
@@ -53,7 +66,7 @@ export interface Control {
   sync(): void;
 }
 
-/** Resolution of a slider: positions between its two ends. */
+/** Resolution of a slider without a `step`: positions between its two ends. */
 const SLIDER_STEPS = 1000;
 /** Slider values are rounded to this many significant digits, so the readout is the value in use. */
 const SLIDER_DIGITS = 3;
@@ -90,6 +103,7 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
     spec.scale === 'log'
       ? Math.log(value / spec.min) / Math.log(spec.max / spec.min)
       : (value - spec.min) / (spec.max - spec.min);
+  const positions = spec.step ? Math.round((spec.max - spec.min) / spec.step) : SLIDER_STEPS;
 
   const element = document.createElement('div');
   element.className = 'control control-slider';
@@ -103,7 +117,7 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
   input.type = 'range';
   input.id = spec.id;
   input.min = '0';
-  input.max = String(SLIDER_STEPS);
+  input.max = String(positions);
   input.step = '1';
 
   const output = document.createElement('output');
@@ -112,7 +126,9 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
 
   /** Value a slider position stands for, rounded so that the readout shows exactly the value in use. */
   const valueAt = (position: number): number => {
-    const raw = toValue(position / SLIDER_STEPS);
+    if (spec.zeroAtMin && position === 0) return 0;
+    if (spec.step) return Math.min(spec.max, spec.min + position * spec.step);
+    const raw = toValue(position / positions);
     return Math.min(spec.max, Math.max(spec.min, Number(raw.toPrecision(SLIDER_DIGITS))));
   };
 
@@ -130,7 +146,10 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
       // only when it does not already stand for the model's value, otherwise
       // it would be pulled back under the user's hand.
       if (valueAt(Number(input.value)) !== value) {
-        input.value = String(Math.round(SLIDER_STEPS * Math.min(1, Math.max(0, toPosition(value)))));
+        // A value below the scale (0 on a log slider) parks the thumb at the bottom.
+        const position = Math.round(positions * (value > spec.min ? Math.min(1, toPosition(value)) : 0));
+        // ... unless the bottom means 0 and the value is not: then the first notch above it.
+        input.value = String(spec.zeroAtMin && value > 0 ? Math.max(1, position) : position);
       }
       const text = formatValue(value);
       if (output.textContent !== text) output.textContent = text;

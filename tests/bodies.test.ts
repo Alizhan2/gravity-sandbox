@@ -94,6 +94,28 @@ describe('Bodies', () => {
     expect(row(shared, 2)).toEqual(tagged(2));
   });
 
+  it('copyFrom() replaces the contents, growing if needed, and stays independent', () => {
+    const source = new Bodies(8);
+    for (let i = 0; i < 6; i++) addTagged(source, i);
+    source.ax[3] = 0.25;
+
+    const target = new Bodies(2);
+    addTagged(target, 9);
+    target.copyFrom(source);
+    expect(target.n).toBe(6);
+    expect(target.capacity).toBeGreaterThanOrEqual(6);
+    for (let i = 0; i < 6; i++) expect(row(target, i)).toEqual(row(source, i));
+
+    target.x[0] = -1;
+    expect(source.x[0]).toBe(0);
+
+    // Copying a smaller scene into a larger store keeps the store and drops the rest.
+    const buffer = target.buffer;
+    target.copyFrom(new Bodies(1));
+    expect(target.n).toBe(0);
+    expect(target.buffer).toBe(buffer);
+  });
+
   it('rejects a buffer that is too small or a count that does not fit', () => {
     expect(() => new Bodies(4, new ArrayBuffer(Bodies.byteLength(4) - 8))).toThrow(RangeError);
     expect(() => new Bodies(4, undefined, 5)).toThrow(RangeError);

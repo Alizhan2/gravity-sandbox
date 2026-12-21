@@ -43,6 +43,7 @@ export class Panel {
     controls.className = 'controls';
     for (const group of groups) {
       const section = document.createElement('section');
+      if (group.columns === 2) section.className = 'two-columns';
       const title = document.createElement('h2');
       title.textContent = group.title;
       section.append(title);

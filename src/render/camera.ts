@@ -28,6 +28,16 @@ export class Camera {
     this.height = height;
   }
 
+  /**
+   * Centres the view on the origin and zooms so that the circle of `radius`
+   * world units about it fills the shorter side of the viewport.
+   */
+  fit(radius: number): void {
+    this.cx = 0;
+    this.cy = 0;
+    this.zoom = Math.min(this.width, this.height) / (2 * radius);
+  }
+
   worldToScreenX(x: number): number {
     return 0.5 * this.width + (x - this.cx) * this.zoom;
   }
