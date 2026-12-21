@@ -1,6 +1,7 @@
 import type { Camera } from './camera';
 import lensCode from './lens.frag?raw';
 import skyCode from './sky.frag?raw';
+import { FULL_SCREEN, createProgram } from './webgl';
 
 /** A black hole as the backdrop sees it. */
 export interface Lens {
@@ -34,12 +35,6 @@ const ZOOM_RESPONSE = 0.25;
 /** …and hardly moves when panning. */
 const PAN_RESPONSE = 0.08;
 
-const VERTEX = `#version 300 es
-void main() {
-  // One triangle that covers the screen.
-  gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
-}`;
-
 /** Everything the picture depends on: as long as it stays the same there is nothing to draw. */
 type State = readonly number[];
 
@@ -65,7 +60,7 @@ export class Backdrop {
     if (!gl) throw new Error('WebGL 2 is not available');
     this.gl = gl;
     gl.bindVertexArray(gl.createVertexArray());
-    this.lens = compile(gl, lensCode);
+    this.lens = createProgram(gl, FULL_SCREEN, lensCode);
     this.paintSky();
     canvas.addEventListener('webglcontextlost', () => (this.visible = false));
   }
@@ -135,7 +130,7 @@ export class Backdrop {
     gl.texStorage2D(gl.TEXTURE_2D, 1 + Math.log2(size), gl.RGBA8, size, size);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
 
-    const program = compile(gl, skyCode);
+    const program = createProgram(gl, FULL_SCREEN, skyCode);
     const framebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
@@ -148,26 +143,4 @@ export class Backdrop {
     gl.deleteProgram(program);
     gl.generateMipmap(gl.TEXTURE_2D);
   }
-}
-
-function compile(gl: WebGL2RenderingContext, fragment: string): WebGLProgram {
-  const program = gl.createProgram();
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, VERTEX],
-    [gl.FRAGMENT_SHADER, fragment],
-  ] as const) {
-    const shader = gl.createShader(type);
-    if (!shader) throw new Error('WebGL is out of order');
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error(`Shader: ${gl.getShaderInfoLog(shader) ?? 'unknown error'}`);
-    }
-    gl.attachShader(program, shader);
-  }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(`Shader: ${gl.getProgramInfoLog(program) ?? 'unknown error'}`);
-  }
-  return program;
 }

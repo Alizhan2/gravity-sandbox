@@ -1,19 +1,24 @@
 # Gravity Sandbox
 
-An interactive gravitational N-body simulation in the browser. Feed a black hole that bends the light behind it, collide galaxies, and watch a live graph of how honest the integrator is.
+Gravity in the browser, two ways: fly around a black hole, and into it, ray-traced in curved spacetime. Then open the sandbox, an interactive N-body simulation with a live graph of how honest its integrator is.
 
 **[Live demo](https://alizhan2.github.io/gravity-sandbox/)** (on the first visit the page reloads itself once, see [Architecture](#architecture))
 
+![A black hole with a glowing disc of gas; the light from the far side of the disc is bent over the top of the hole](docs/black-hole-3d.jpg)
+
+*Rendered by the app. The arch above the shadow is the far side of the disc, whose light is bent around the hole. The left side is brighter because its gas moves towards the camera at up to half the speed of light.*
+
 ![A star cluster is torn apart by a black hole while the light of a galaxy behind it is bent into a ring](docs/black-hole.gif)
 
-*A black hole tears a star cluster apart. The large ring is a galaxy behind it, seen through the gravitational lens. 2,500 bodies on the WebGPU backend, recorded frame by frame, so the playback speed is not a benchmark.*
+*In the sandbox, a black hole tears a star cluster apart. The large ring is a galaxy behind it, seen through the gravitational lens. 2,500 bodies on the WebGPU backend, recorded frame by frame, so the playback speed is not a benchmark.*
 
 ## Features
 
+- **A black hole in 3D.** Every pixel follows an exact light ray of the Schwarzschild metric, with the Doppler effect, gravitational redshift and black-body colours. Let go, and you fall through the horizon.
 - **Direct summation.** Every pair of bodies attracts, with no tree or mesh approximation.
 - **Two backends.** Double precision in a Web Worker, or single precision in WebGPU compute shaders. If WebGPU is missing or the device is lost, the app falls back to the CPU.
 - **A live energy-error graph.** It shows $|\Delta E/E_0|$ on a logarithmic axis and marks every event that changes the energy for a legitimate reason.
-- **A black hole** with an innermost stable orbit, precessing ellipses, tidal disruption, capture, and gravitational lensing of the sky behind it.
+- **A black hole in the sandbox** with an innermost stable orbit, precessing ellipses, tidal disruption, capture, and gravitational lensing of the sky behind it.
 - **Five more presets:** Plummer cluster, binary star, solar system, galaxy collision and the figure-eight orbit. There is also an empty scene for your own systems.
 - **A built-in benchmark** that shows how many bodies your machine simulates at 60 frames per second.
 - **Glowing stars** with additive blending, colour by speed (slow red to fast blue) and fading trails.
@@ -39,7 +44,37 @@ An interactive gravitational N-body simulation in the browser. Feed a black hole
 
 The panel also has single stepping, the simulation speed, the time step, the softening length, the number of bodies, the mass of new stars, merging and the display options.
 
-## Physics
+## The black hole in 3D
+
+This view is general relativity, not an N-body simulation. It opens first on machines with a GPU; [#sandbox](https://alizhan2.github.io/gravity-sandbox/#sandbox) skips it. Drag to fly around, scroll to move closer, press **Fall in** to let go.
+
+![Three pictures from the fall: at 5, 1.6 and 0.5 Schwarzschild radii](docs/fall.jpg)
+
+*Falling in: at 5 and 1.6 Schwarzschild radii, and inside the horizon at 0.5, looking more and more sideways.*
+
+**Light rays.** For every pixel a fragment shader follows the light backwards from the camera. In units of the Schwarzschild radius, every null geodesic of the metric obeys
+
+```math
+\frac{d^2\mathbf{x}}{d\lambda^2} = -\frac{3}{2}\, h^2 \frac{\mathbf{x}}{r^5}, \qquad h = \left|\mathbf{x} \times \frac{d\mathbf{x}}{d\lambda}\right|
+```
+
+inside the horizon as well as outside. It is integrated with the same leapfrog as the sandbox.
+
+**The camera** is a physical observer, either hovering or in free fall from rest. The direction of every pixel is converted from its own frame, so aberration is included, and nothing is singular at the horizon.
+
+**The disc** ends at the innermost stable orbit, $3 r_s$, and has the temperature profile of a thin disc heated by friction. Its gas moves on circular geodesics. The colour comes from Planck's law and the response of the eye, shifted by
+
+```math
+g = \frac{\nu_\text{camera}}{\nu_\text{gas}} = \frac{\sqrt{1 - \frac{3 r_s}{2 r}}}{E - \Omega L}
+```
+
+which contains the Doppler effect, gravitational redshift and time dilation at once.
+
+**What is simplified.** The hole does not spin. The clumps in the gas are procedural noise, and the time light takes to arrive is ignored when they are drawn. The disc is much cooler than a real one, because a real one would be a uniform pale blue. The sky is computer-generated, and its colours are shifted only approximately. Bloom and a film-like tone curve are applied at the end, and the fall is shown in slow motion near the hole.
+
+The tests compare the rays with theory: the angular size of the shadow, the bending of light far from the hole, and the time it takes to fall in.
+
+## Physics of the sandbox
 
 Units are dimensionless with $G = 1$. Bodies move in a plane but attract each other with the three-dimensional $1/r^2$ law.
 
@@ -145,6 +180,7 @@ The cluster starts without a global collapse or expansion, but it is not a stati
 | Path | Role |
 |---|---|
 | `src/physics/` | Forces, integrator, energy, merging, and the worker that runs them |
+| `src/cinema/` | The black hole in 3D: ray tracer, observer, black-body colours, bloom (WebGL) |
 | `src/gpu/` | WebGPU device, compute and render pipelines, WGSL shaders |
 | `src/presets/` | Initial conditions |
 | `src/render/` | Canvas 2D renderer, camera, colours, trails, and the sky with its lens (WebGL) |
@@ -236,6 +272,8 @@ All of them are development tools; nothing is bundled into the page.
 - H. C. Plummer (1911). *On the problem of distribution in globular star clusters.* MNRAS 71, 460.
 - B. Paczyński, P. J. Wiita (1980). *Thick accretion disks and supercritical luminosities.* Astronomy & Astrophysics 88, 23.
 - C. Moore (1993). *Braids in classical dynamics.* Physical Review Letters 70, 3675.
+- N. I. Shakura, R. A. Sunyaev (1973). *Black holes in binary systems. Observational appearance.* Astronomy & Astrophysics 24, 337.
+- J. L. Synge (1966). *The escape of photons from gravitationally intense stars.* MNRAS 131, 463.
 - A. Chenciner, R. Montgomery (2000). *A remarkable periodic solution of the three-body problem in the case of equal masses.* Annals of Mathematics 152, 881.
 - L. Nyland, M. Harris, J. Prins (2007). *Fast N-body simulation with CUDA.* GPU Gems 3, chapter 31.
 

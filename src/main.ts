@@ -1,5 +1,6 @@
 import type { Backend } from './backend';
 import { Benchmark, benchmarkPlan, type BenchmarkCase } from './benchmark';
+import { Cinema } from './cinema/cinema';
 import { GpuBodies } from './gpu/bodies';
 import { Gpu } from './gpu/device';
 import { GpuPhysics } from './gpu/physics';
@@ -12,6 +13,7 @@ import { Backdrop, type Lens } from './render/backdrop';
 import { Canvas2DRenderer, type LaunchPreview } from './render/canvas2d';
 import { DisplayClock } from './render/displayClock';
 import type { FrameInfo } from './render/view';
+import { hasFastWebGl } from './render/webgl';
 import { Session, STAR_MASS } from './session';
 import { BenchmarkDialog } from './ui/benchmarkDialog';
 import { CameraControls } from './ui/cameraControls';
@@ -99,17 +101,6 @@ function browserName(): string {
 function gpuName({ device }: Gpu): string {
   const { vendor, architecture, description } = device.adapterInfo;
   return description || [vendor, architecture].filter(Boolean).join(' ') || 'unknown';
-}
-
-/** Whether WebGL runs on graphics hardware rather than being emulated. */
-function hasFastWebGl(): boolean {
-  const gl = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
-  if (!gl) return false;
-  // Not every browser admits to it, but the name of the renderer gives it away.
-  const info = gl.getExtension('WEBGL_debug_renderer_info');
-  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
-  gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return !/swiftshader|llvmpipe|software|basic render/i.test(name);
 }
 
 /** The sky is an extra: without WebGL 2 the simulation runs on black. */
@@ -430,6 +421,13 @@ async function start(): Promise<void> {
         label: () => 'Benchmark',
         onClick: () => benchmarkDialog.open(),
       },
+      {
+        kind: 'button',
+        id: 'ctl-cinema',
+        hint: 'Fly around a black hole, and into it: ray tracing in curved spacetime',
+        label: () => 'Black hole 3D',
+        onClick: () => cinema.open(),
+      },
     ],
   };
 
@@ -515,7 +513,7 @@ async function start(): Promise<void> {
         session.loadPreset(preset);
         panel.sync();
       },
-      isBlocked: () => benchmarkDialog.isOpen,
+      isBlocked: () => benchmarkDialog.isOpen || cinema.isOpen,
     },
     cameraControls,
   );
@@ -542,8 +540,13 @@ async function start(): Promise<void> {
 
   // requestAnimationFrame does not fire in a hidden tab, and nobody watches:
   // the physics stops too, and resumes exactly where it was.
-  document.addEventListener('visibilitychange', () => session.setSuspended(document.hidden));
-  if (document.hidden) session.setSuspended(true);
+  const updateSuspended = (): void => session.setSuspended(document.hidden || cinema.isOpen);
+  document.addEventListener('visibilitychange', updateSuspended);
+  const cinema = new Cinema(document.body, updateSuspended);
+  // The way to be welcomed, where the hardware is up to it. Links to #sandbox skip it.
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (location.hash === '#black-hole' || (location.hash !== '#sandbox' && !calm && hasFastWebGl())) cinema.open();
+  updateSuspended();
 
   const fpsMeter = new FpsMeter();
   const lens: Lens = { x: 0, y: 0, radius: 0 };
@@ -552,6 +555,8 @@ async function start(): Promise<void> {
   // the steps that are due to the GPU, and draws. It never waits for either.
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
+    // Nothing of the sandbox can be seen: leave the GPU to the black hole.
+    if (cinema.isOpen) return;
 
     if (session.update()) panel.sync();
     const { physics, stepMeter } = shown;
