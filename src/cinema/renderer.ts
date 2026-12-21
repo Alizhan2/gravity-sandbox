@@ -1,5 +1,6 @@
 import { FULL_SCREEN, createProgram } from '../render/webgl';
 import holeCode from './blackhole.frag?raw';
+import mergerCode from './merger.frag?raw';
 import type { Observer, Frame } from './observer';
 import { T_MAX, T_MIN, blackBodyTable } from './planck';
 import postCode from './post.frag?raw';
@@ -20,6 +21,21 @@ export interface CinemaView {
   telescope: number | null;
   /** 0 = black … 1. */
   fade: number;
+}
+
+/** Two black holes, see merger.frag. Lengths in r_s of the total mass. */
+export interface MergerView {
+  position: readonly [number, number, number];
+  /** Right, up, forward. */
+  axes: readonly number[];
+  /** x, y of both holes. */
+  holes: readonly [number, number, number, number];
+  radii: readonly [number, number];
+  waves: boolean;
+  /** Pairs of orbital phase and amplitude, going back in time. */
+  past: Float32Array<ArrayBuffer>;
+  /** Entries of `past` per r_s / c. */
+  pastPerRadius: number;
 }
 
 /**
@@ -80,6 +96,8 @@ export class CinemaRenderer {
   private readonly sky: WebGLTexture;
   private readonly noise: WebGLTexture;
   private readonly planck: WebGLTexture;
+  /** Compiled when it is first needed. */
+  private merger: { program: Program; past: WebGLTexture } | null = null;
   private scene: Target | null = null;
   private bloom: Target[] = [];
   /** The blurred picture of the telescope. */
@@ -105,7 +123,7 @@ export class CinemaRenderer {
 
   /** Draws at `scale` times the resolution of the canvas. */
   render(view: CinemaView, width: number, height: number, scale: number): void {
-    const { gl, canvas, hole, post } = this;
+    const { gl, canvas, hole } = this;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -145,6 +163,42 @@ export class CinemaRenderer {
       this.showTelescope(scene, view, view.telescope);
       return;
     }
+    this.develop(scene, view.exposure * (view.disc ? (kerr.isco / 3) ** 0.6 : 1), view.fade);
+  }
+
+  /** Draws two black holes instead. */
+  renderMerger(view: MergerView, exposure: number, fade: number, width: number, height: number, scale: number): void {
+    const { gl, canvas } = this;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    this.frame = (this.frame + 1) % 64;
+    const scene = this.fit(Math.max(8, Math.round(width * scale)), Math.max(8, Math.round(height * scale)));
+    this.merger ??= { program: new Program(gl, mergerCode), past: gl.createTexture() };
+    const { program, past } = this.merger;
+    program.use();
+    gl.uniform2f(program.at('uResolution'), scene.width, scene.height);
+    gl.uniformMatrix3fv(program.at('uCamera'), false, view.axes);
+    gl.uniform1f(program.at('uFocal'), FOCAL);
+    gl.uniform3f(program.at('uPosition'), ...view.position);
+    gl.uniform4f(program.at('uHoles'), ...view.holes);
+    gl.uniform2f(program.at('uRadii'), ...view.radii);
+    gl.uniform1f(program.at('uWaves'), view.waves ? 1 : 0);
+    gl.uniform1f(program.at('uFrame'), this.frame);
+    const entries = view.past.length / 2;
+    gl.uniform2f(program.at('uPastScale'), view.pastPerRadius, entries);
+    this.bind(0, gl.TEXTURE_CUBE_MAP, this.sky, program.at('uSky'));
+    this.bind(1, gl.TEXTURE_2D, past, program.at('uPast'));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, entries, 1, 0, gl.RG, gl.FLOAT, view.past);
+    for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.NEAREST);
+    this.draw(scene);
+    this.develop(scene, exposure, fade);
+  }
+
+  /** From the HDR picture to the screen: bloom and tone curve. */
+  private develop(scene: Target, exposure: number, fade: number): void {
+    const { gl, post } = this;
     post.use();
     gl.uniform1i(post.at('uBloom'), 1);
     let source = scene;
@@ -163,8 +217,8 @@ export class CinemaRenderer {
     gl.disable(gl.BLEND);
 
     gl.uniform1i(post.at('uStage'), 2);
-    gl.uniform1f(post.at('uExposure'), view.exposure * (view.disc ? (kerr.isco / 3) ** 0.6 : 1));
-    gl.uniform1f(post.at('uFade'), view.fade);
+    gl.uniform1f(post.at('uExposure'), exposure);
+    gl.uniform1f(post.at('uFade'), fade);
     gl.uniform1f(post.at('uFrame'), this.frame);
     this.bind(1, gl.TEXTURE_2D, this.bloom[0].texture, post.at('uBloom'));
     this.pass(scene, null);

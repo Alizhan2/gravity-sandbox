@@ -15,6 +15,7 @@ Gravity in the browser, two ways: fly around a black hole, and into it, ray-trac
 ## Features
 
 - **A rotating black hole in 3D.** Every pixel follows a light ray of the Kerr metric, with the Doppler effect, gravitational redshift and black-body colours. Change its rotation, or let go and fall through the horizon.
+- **Two black holes that merge, with sound.** The note is the frequency of the gravitational wave, computed for the first one ever measured, GW150914.
 - **A telescope view** that shows the hole as blurred as the Event Horizon Telescope saw M87*.
 - **Direct summation.** Every pair of bodies attracts, with no tree or mesh approximation.
 - **Two backends.** Double precision in a Web Worker, or single precision in WebGPU compute shaders. If WebGPU is missing or the device is lost, the app falls back to the CPU.
@@ -86,6 +87,29 @@ where $u^t$ and $\Omega$ describe the orbit of the gas. It contains the Doppler 
 In the telescope view the brightness of the plasma simply falls off with distance; it is not a simulation of plasma.
 
 The tests compare the equations with theory: the angular size of the shadow, its two edges for a rotating hole, the innermost stable orbits, the bending of light far from the hole, and the time it takes to fall in. They run the same equations in TypeScript; the shader is checked by eye.
+
+## The merger of two black holes
+
+![Two black holes shortly before and at the moment of the merger, with their gravitational waves made visible](docs/merger.jpg)
+
+[Video with sound](docs/merger.mp4) (20 s), or press **Merger** in the 3D view. By default the masses are those of GW150914, 36 and 29 suns.
+
+**The motion** is computed in two parts:
+
+- While the holes circle each other, their frequency rises by the post-Newtonian formula of order 3.5 (TaylorT4) for holes without rotation.
+- From about the last stable orbit on, the frequency and the strength of the wave follow the "backwards one-body" formula of McWilliams (2019). Mass and rotation of the final hole come from published fits to numerical solutions of Einstein's equations.
+
+**The sound** is this wave. The film runs 36 times slower than reality, but at every moment the note has the frequency the wave has then, two octaves higher so that small loudspeakers can play it, with a few overtones added. **True speed** plays the wave at its real speed and pitch, again with the overtones.
+
+For GW150914 the model can be compared with what was published:
+
+| | This model | Published |
+|---|---|---|
+| Mass turned into waves | 3.1 suns | 3.0 ± 0.5 |
+| Rotation of the final hole | 0.68 | 0.67 (+0.05, −0.07) |
+| Frequency of the final ringing | 252 Hz | 251 ± 8 Hz |
+
+**What is simplified.** There is no simple exact solution for two black holes. The picture adds up the bending of light by each of them, which is right when they are far apart or have become one, and an approximation in between. The rotation of the final hole is not shown in its shadow, and how the two shadows close in the last moments is an interpolation. Gravitational waves cannot be seen: the coloured spiral shows where space is stretched and squeezed in the plane of the orbit, hugely exaggerated and fading more slowly with distance than in reality.
 
 ## Physics of the sandbox
 
@@ -193,7 +217,7 @@ The cluster starts without a global collapse or expansion, but it is not a stati
 | Path | Role |
 |---|---|
 | `src/physics/` | Forces, integrator, energy, merging, and the worker that runs them |
-| `src/cinema/` | The black hole in 3D: ray tracer, observer, black-body colours, bloom (WebGL) |
+| `src/cinema/` | The black holes in 3D: ray tracers, observer, merger and its sound, black-body colours, bloom (WebGL) |
 | `src/gpu/` | WebGPU device, compute and render pipelines, WGSL shaders |
 | `src/presets/` | Initial conditions |
 | `src/render/` | Canvas 2D renderer, camera, colours, trails, and the sky with its lens (WebGL) |
@@ -285,6 +309,11 @@ All of them are development tools; nothing is bundled into the page.
 - B. Carter (1968). *Global structure of the Kerr family of gravitational fields.* Physical Review 174, 1559.
 - The Event Horizon Telescope Collaboration (2019). *First M87 Event Horizon Telescope results. I. The shadow of the supermassive black hole.* Astrophysical Journal Letters 875, L1.
 - R. P. Kerr (1963). *Gravitational field of a spinning mass as an example of algebraically special metrics.* Physical Review Letters 11, 237.
+- B. P. Abbott et al. (LIGO Scientific Collaboration and Virgo Collaboration) (2016). *Observation of gravitational waves from a binary black hole merger.* Physical Review Letters 116, 061102.
+- E. Berti, V. Cardoso, C. M. Will (2006). *Gravitational-wave spectroscopy of massive black holes with the space interferometer LISA.* Physical Review D 73, 064030.
+- M. Boyle et al. (2007). *High-accuracy comparison of numerical relativity simulations with post-Newtonian expansions.* Physical Review D 76, 124038.
+- S. Khan et al. (2016). *Frequency-domain gravitational waves from nonprecessing black-hole binaries. II.* Physical Review D 93, 044007.
+- S. T. McWilliams (2019). *Analytical black-hole binary merger waveforms.* Physical Review Letters 122, 191102.
 - S. J. Aarseth, M. Hénon, R. Wielen (1974). *A comparison of numerical methods for the study of star cluster dynamics.* Astronomy & Astrophysics 37, 183.
 - H. C. Plummer (1911). *On the problem of distribution in globular star clusters.* MNRAS 71, 460.
 - B. Paczyński, P. J. Wiita (1980). *Thick accretion disks and supercritical luminosities.* Astronomy & Astrophysics 88, 23.

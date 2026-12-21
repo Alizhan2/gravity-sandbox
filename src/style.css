@@ -853,7 +853,7 @@ noscript {
   -webkit-user-select: none;
 }
 
-#cinema canvas {
+#cinema > canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -862,7 +862,7 @@ noscript {
   touch-action: none;
 }
 
-#cinema canvas:active {
+#cinema > canvas:active {
   cursor: grabbing;
 }
 
@@ -1014,6 +1014,52 @@ noscript {
 .cinema-bar :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+#cinema:not(.merging) .for-two,
+#cinema.merging .for-one {
+  display: none;
+}
+
+.cinema-strain {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  margin: 0;
+  color: rgb(255 255 255 / 45%);
+  pointer-events: none;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.cinema-strain canvas {
+  display: block;
+  margin: 0 auto;
+  max-width: calc(100vw - 32px);
+}
+
+.cinema-strain figcaption {
+  margin-top: 6px;
+}
+
+#cinema.merging .cinema-hint {
+  display: none;
+}
+
+#cinema.merging .cinema-message {
+  bottom: 226px;
+}
+
+/* The buttons take two rows. */
+@media (max-width: 960px) {
+  .cinema-strain,
+  .cinema-hint {
+    bottom: 126px;
+  }
+
+  #cinema.merging .cinema-message {
+    bottom: 268px;
+  }
 }
 
 @media (max-width: 620px) {
