@@ -1,0 +1,80 @@
+:root {
+  --bg: #05060a;
+  --text: #c9d2ea;
+  --text-dim: #7d88a6;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+  -webkit-font-smoothing: antialiased;
+}
+
+#sim {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  /* The canvas owns every gesture: no scrolling, pinch-zoom or text selection. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Overlay for all DOM UI. It never intercepts pointer input itself; interactive
+   children opt back in with pointer-events: auto. */
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hud {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 10px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 8px;
+  background: rgb(10 12 20 / 72%);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud dt {
+  color: var(--text-dim);
+}
+
+.hud dd {
+  margin: 0;
+  min-width: 7ch;
+  text-align: right;
+}
+
+.hint {
+  position: absolute;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  margin: 0;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+noscript {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}

@@ -1,0 +1,19 @@
+{
+  "name": "gravity-sandbox",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Interactive gravitational N-body simulation in the browser",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
