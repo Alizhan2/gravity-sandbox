@@ -1,0 +1,40 @@
+import type { Bodies } from './bodies';
+import { computeAccelerations, type ForcePass } from './forces';
+
+/**
+ * Advances every body by one leapfrog step in kick–drift–kick form:
+ *
+ *   v(t + dt/2) = v(t)        + a(x(t))      · dt/2    half kick
+ *   x(t + dt)   = x(t)        + v(t + dt/2)  · dt      drift
+ *   v(t + dt)   = v(t + dt/2) + a(x(t + dt)) · dt/2    half kick
+ *
+ * Leapfrog is second-order, time-reversible and symplectic: with a constant dt
+ * it exactly conserves a "shadow" Hamiltonian that differs from the true one by
+ * O(dt²), so the energy error oscillates within a bound instead of drifting.
+ * That is why it is the standard choice for N-body work.
+ *
+ * It costs one force evaluation per step, because the closing accelerations of
+ * one step are the opening accelerations of the next.
+ *
+ * PRECONDITION: ax, ay hold a(x(t)) on entry. Anything that changes positions,
+ * masses, the body count or ε outside this function must recompute them first
+ * (the Simulation class does). On exit `pass` describes the new positions.
+ */
+export function leapfrogStep(bodies: Bodies, dt: number, eps: number, pass: ForcePass): void {
+  const { n, x, y, vx, vy, ax, ay } = bodies;
+  const half = 0.5 * dt;
+
+  for (let i = 0; i < n; i++) {
+    vx[i] += ax[i] * half;
+    vy[i] += ay[i] * half;
+    x[i] += vx[i] * dt;
+    y[i] += vy[i] * dt;
+  }
+
+  computeAccelerations(bodies, eps, pass);
+
+  for (let i = 0; i < n; i++) {
+    vx[i] += ax[i] * half;
+    vy[i] += ay[i] * half;
+  }
+}

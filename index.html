@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#05060a" />
+    <meta
+      name="description"
+      content="Gravity Sandbox: an interactive gravitational N-body simulation that runs in your browser."
+    />
+    <title>Gravity Sandbox — interactive N-body simulation</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Inlined so the very first paint is already dark (no white flash). -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #05060a;
+      }
+    </style>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="sim" aria-label="Gravity simulation. Click to place a star, drag to launch it, scroll to zoom, right-drag to pan."></canvas>
+    <div id="ui"></div>
+    <noscript>Gravity Sandbox needs JavaScript to run the simulation.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
