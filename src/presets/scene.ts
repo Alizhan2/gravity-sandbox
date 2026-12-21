@@ -27,6 +27,8 @@ export interface Scene {
    * scaleToVirial), because `deferVirial` was asked for.
    */
   needsVirial?: boolean;
+  /** Body 0 is a black hole with this Schwarzschild radius (see physics/blackHole.ts). */
+  holeRadius?: number;
 }
 
 export interface PresetOptions {
@@ -50,6 +52,8 @@ export interface Preset {
   readonly hint: string;
   /** Whether the scene depends on the requested number of bodies. */
   readonly usesBodyCount: boolean;
+  /** Mass suggested for stars placed by hand, if the usual one would wreck the scene. */
+  readonly starMass?: number;
   /** A pure function of its options: no hidden state, no Math.random. */
   build(options: PresetOptions): Scene;
 }

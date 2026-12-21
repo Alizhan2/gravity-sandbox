@@ -43,6 +43,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+#sky,
 #gpu,
 #sim {
   position: fixed;
@@ -50,6 +51,11 @@ body {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* Both pictures are light on black: added to the sky, black lets it through. */
+.with-sky :is(#gpu, #sim) {
+  mix-blend-mode: screen;
 }
 
 #sim {

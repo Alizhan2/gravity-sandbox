@@ -24,6 +24,10 @@ export interface SnapshotInfo {
   mergeEnabled: number; // 0 or 1
   mergeRadius: number;
   speed: number;
+  /** Schwarzschild radius of body 0 if it is a black hole, otherwise 0. */
+  holeRadius: number;
+  /** Bodies it has swallowed. */
+  captured: number;
   /** Steps taken since start-up, over all scenes, and the milliseconds they took. */
   totalSteps: number;
   totalStepMs: number;
@@ -44,6 +48,8 @@ export function emptyInfo(): SnapshotInfo {
     mergeEnabled: 0,
     mergeRadius: 0,
     speed: 1,
+    holeRadius: 0,
+    captured: 0,
     totalSteps: 0,
     totalStepMs: 0,
   };

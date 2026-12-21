@@ -13,9 +13,13 @@
 // side: using Newton's third law as the CPU does would need writes to other
 // invocations' bodies.)
 
-struct Params { tiles: u32, n: u32, eps2: f32, dt: f32 }
+struct Params { tiles: u32, n: u32, eps2: f32, dt: f32, hole: f32 }
 
 override TILE: u32;
+// Body 0 is a black hole of Schwarzschild radius params.hole. Its pairs, and
+// those of the bodies it has swallowed, follow the law of physics/blackHole.ts:
+//   a = m / (r − r_s)²,  φ = −m / (r − r_s)
+override HOLE: bool;
 
 // Pairs closer than 1e-12 with ε = 0 count as coincident and are skipped, as
 // r = 0 is on the CPU: their inverse cube does not fit a float32. Far below the
@@ -23,7 +27,7 @@ override TILE: u32;
 const COINCIDENT = 1e-24;
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> position: array<vec4f>; // x, y, m, –
+@group(0) @binding(1) var<storage, read> position: array<vec4f>; // x, y, m, hole
 @group(0) @binding(2) var<storage, read_write> field: array<vec4f>; // ax, ay, φ, –
 
 var<workgroup> tile: array<vec4f, TILE>;
@@ -32,6 +36,7 @@ var<workgroup> tile: array<vec4f, TILE>;
 fn forces(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) local: u32) {
   let i = id.x;
   let here = position[i].xy;
+  let isHole = position[i].w;
   var acc = vec2f(0.0);
   var phi = 0.0;
   // The bound comes from a uniform, so control flow is uniform at the barriers.
@@ -47,11 +52,19 @@ fn forces(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
       let d = source.xy - here;
       let r2 = dot(d, d) + params.eps2;
       // The body itself exerts no force (d = 0), but must not enter its own potential.
-      let skip = r2 < COINCIDENT || t * TILE + k == i;
+      let skip = r2 < COINCIDENT || t * TILE + k == i || (HOLE && source.w * isHole > 0.0);
       let inv = select(inverseSqrt(select(r2, 1.0, skip)), 0.0, skip);
       let mInv = source.z * inv;
-      tileAcc += d * (mInv * inv * inv);
-      tilePhi -= mInv;
+      var pull = mInv * inv * inv;
+      var depth = mInv;
+      if (HOLE && source.w != isHole) {
+        let r = length(d);
+        let gap = max(r - params.hole, params.hole);
+        depth = source.z / gap;
+        pull = depth / (gap * max(r, params.hole));
+      }
+      tileAcc += d * pull;
+      tilePhi -= depth;
     }
     acc += tileAcc;
     phi += tilePhi;

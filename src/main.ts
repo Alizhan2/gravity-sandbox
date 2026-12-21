@@ -8,6 +8,7 @@ import { WorkerPhysics, createPhysicsWorker, type Physics } from './physics/clie
 import { BASE_STEPS_PER_SECOND } from './physics/clock';
 import type { EnergySample } from './physics/simulation';
 import { BODY_COUNT, GPU_BODY_COUNT, PRESETS } from './presets';
+import { Backdrop, type Lens } from './render/backdrop';
 import { Canvas2DRenderer, type LaunchPreview } from './render/canvas2d';
 import { DisplayClock } from './render/displayClock';
 import type { FrameInfo } from './render/view';
@@ -100,12 +101,38 @@ function gpuName({ device }: Gpu): string {
   return description || [vendor, architecture].filter(Boolean).join(' ') || 'unknown';
 }
 
+/** Whether WebGL runs on graphics hardware rather than being emulated. */
+function hasFastWebGl(): boolean {
+  const gl = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return gl !== null;
+}
+
+/** The sky is an extra: without WebGL 2 the simulation runs on black. */
+function createBackdrop(canvas: HTMLCanvasElement, renderer: Canvas2DRenderer): Backdrop | null {
+  try {
+    const backdrop = new Backdrop(canvas, renderer.camera);
+    // Without graphics hardware the sky costs most of the frame rate: only on request.
+    backdrop.visible = hasFastWebGl();
+    return backdrop;
+  } catch (error) {
+    console.warn('No sky:', error);
+    return null;
+  }
+}
+
 async function start(): Promise<void> {
   const canvas = document.getElementById('sim');
   const gpuCanvas = document.getElementById('gpu');
+  const skyCanvas = document.getElementById('sky');
   const uiRoot = document.getElementById('ui');
-  if (!(canvas instanceof HTMLCanvasElement) || !(gpuCanvas instanceof HTMLCanvasElement) || !uiRoot) {
-    throw new Error('index.html must contain <canvas id="sim">, <canvas id="gpu"> and <div id="ui">');
+  if (
+    !(canvas instanceof HTMLCanvasElement) ||
+    !(gpuCanvas instanceof HTMLCanvasElement) ||
+    !(skyCanvas instanceof HTMLCanvasElement) ||
+    !uiRoot
+  ) {
+    throw new Error('index.html must contain the canvases #sky, #gpu and #sim, and <div id="ui">');
   }
 
   const renderer = new Canvas2DRenderer(canvas);
@@ -143,6 +170,8 @@ async function start(): Promise<void> {
     };
     if (gpu.gpu.failure) gpuProblem = gpu.gpu.failure;
   }
+  // After the request for the GPU: painting the sky could keep a slow machine from answering it in time.
+  const backdrop = createBackdrop(skyCanvas, renderer);
   // A software adapter works, but is slower than the CPU physics: only on request.
   const initial = gpu && !gpuProblem && !gpu.gpu.isSoftware ? gpu : cpu;
   let shown: Engine = initial;
@@ -152,6 +181,7 @@ async function start(): Promise<void> {
     gpuCanvas.hidden = shown === cpu;
     renderer.reset();
     gpu?.reset();
+    backdrop?.newScene();
   });
 
   const simulationControls: ControlGroup = {
@@ -318,6 +348,20 @@ async function start(): Promise<void> {
       },
       {
         kind: 'toggle',
+        id: 'ctl-sky',
+        label: 'Deep sky',
+        hint: () =>
+          backdrop
+            ? 'Show distant stars and galaxies behind the simulation. A black hole bends their light.'
+            : 'Not available: this browser has no WebGL 2.',
+        enabled: () => backdrop !== null,
+        get: () => backdrop?.visible ?? false,
+        set: (on) => {
+          if (backdrop) backdrop.visible = on;
+        },
+      },
+      {
+        kind: 'toggle',
         id: 'ctl-merge',
         label: 'Merge on contact',
         hint: () =>
@@ -398,13 +442,15 @@ async function start(): Promise<void> {
     const preset = PRESETS.find(({ id }) => id === BENCHMARK_PRESET);
     if (!preset) throw new Error(`No preset with id "${BENCHMARK_PRESET}"`);
     const goBack = session.checkpoint();
-    const previous = { backend: session.backend, trails: renderer.trails, colorBySpeed: renderer.colorBySpeed };
+    const previous = { backend: session.backend, trails: renderer.trails, colorBySpeed: renderer.colorBySpeed, sky: backdrop?.visible ?? false };
     // Drawing costs time too, so it is the same for everyone: everything on, as when the page opens.
     renderer.trails = true;
     renderer.colorBySpeed = true;
+    if (backdrop) backdrop.visible = hasFastWebGl();
     endBenchmark = () => {
       renderer.trails = previous.trails;
       renderer.colorBySpeed = previous.colorBySpeed;
+      if (backdrop) backdrop.visible = previous.sky;
       goBack(previous.backend === gpu && gpuProblem ? cpu : undefined);
       panel.sync();
     };
@@ -432,7 +478,7 @@ async function start(): Promise<void> {
     conditions: () => {
       const { width, height } = renderer.deviceSize;
       return [
-        `Scene: Plummer cluster at 1× speed (${BASE_STEPS_PER_SECOND} steps/s asked for), trails and colours on`,
+        `Scene: Plummer cluster at 1× speed (${BASE_STEPS_PER_SECOND} steps/s asked for), trails and colours on, sky ${backdrop?.visible ? 'on' : 'off'}`,
         `Browser: ${browserName()}, ${navigator.hardwareConcurrency} logical CPU cores, physics on ${cpu.physics.mode}`,
         ...(gpu && maxGpuBodies() > 0 ? [`GPU: ${gpuName(gpu.gpu)}`] : []),
         `Picture: ${width} × ${height} pixels; FPS cannot exceed the refresh rate of the display`,
@@ -496,6 +542,7 @@ async function start(): Promise<void> {
   if (document.hidden) session.setSuspended(true);
 
   const fpsMeter = new FpsMeter();
+  const lens: Lens = { x: 0, y: 0, radius: 0 };
 
   // The frame loop takes the newest state the worker has published, or submits
   // the steps that are due to the GPU, and draws. It never waits for either.
@@ -508,13 +555,25 @@ async function start(): Promise<void> {
 
     const lead = shown.displayClock.lead(info, performance.timeOrigin + now);
     // Only pictures that were really drawn count as frames.
-    const drawn = shown.draw({ now, time: info.time + lead, lead }, placer.preview());
+    const hasHole = info.holeRadius > 0;
+    if (backdrop) {
+      const { x, y, vx, vy } = physics.snapshot;
+      if (hasHole) {
+        lens.x = x[0] + vx[0] * lead;
+        lens.y = y[0] + vy[0] * lead;
+        lens.radius = info.holeRadius;
+      }
+      backdrop.render(hasHole ? lens : null, info.time + lead, renderer.deviceSize);
+    }
+    const drawn = shown.draw({ now, time: info.time + lead, lead, hasHole }, placer.preview());
     if (drawn) fpsMeter.tick(now);
     benchmarkDialog.frame({ now, drawn, totalSteps: info.totalSteps, totalStepMs: info.totalStepMs });
     stepMeter.update(info.totalSteps, info.totalStepMs, now);
     panel.update(now, {
       fps: fpsMeter.fps,
-      bodies: info.n,
+      // On the GPU swallowed bodies stay in the count of the snapshot.
+      bodies: shown === cpu ? info.n : info.n - info.captured,
+      captured: hasHole ? info.captured : null,
       time: info.time,
       stepsPerSecond: stepMeter.stepsPerSecond,
       targetStepsPerSecond: BASE_STEPS_PER_SECOND * info.speed,

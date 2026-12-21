@@ -89,10 +89,11 @@ describe('presets', () => {
       'Solar system',
       'Galaxy collision',
       'Figure-eight',
+      'Black hole',
       'Empty space',
     ]);
     expect(new Set(PRESETS.map((preset) => preset.id)).size).toBe(PRESETS.length);
-    expect(PRESETS.filter((preset) => preset.usesBodyCount).map((preset) => preset.id)).toEqual(['plummer', 'galaxies']);
+    expect(PRESETS.filter((preset) => preset.usesBodyCount).map((preset) => preset.id)).toEqual(['plummer', 'galaxies', 'black-hole']);
     expect(PRESETS).toContain(INITIAL_PRESET);
     expect(BODY_COUNT).toEqual({ min: 100, max: 3000, step: 50, initial: 1000 });
   });
@@ -145,7 +146,7 @@ describe('presets', () => {
         expect(snapshot(preset.build(options))).toEqual(first);
 
         const other = snapshot(preset.build({ n: 200, seed: 100 }));
-        const seeded = ['plummer', 'solar', 'galaxies'].includes(preset.id);
+        const seeded = ['plummer', 'solar', 'galaxies', 'black-hole'].includes(preset.id);
         if (seeded) expect(other).not.toEqual(first);
         else expect(other).toEqual(first);
       });

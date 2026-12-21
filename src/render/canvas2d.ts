@@ -170,7 +170,7 @@ export class Canvas2DRenderer implements ViewOptions {
     const { wall, span, moved } = this.view.begin(frame);
 
     if (this.colorBySpeed) this.speedScale.update(bodies, wall);
-    this.project(bodies, frame.lead);
+    this.project(bodies, frame.lead, frame.hasHole ? 1 : 0);
 
     const { ctx } = this;
     const layer = this.trailLayer;
@@ -193,8 +193,8 @@ export class Canvas2DRenderer implements ViewOptions {
     if (launch) this.drawLaunch(launch);
   }
 
-  /** Screen position, size, velocity and colour of every body that is on screen. */
-  private project(bodies: BodyView, lead: number): void {
+  /** Screen position, size, velocity and colour of every body from `first` on that is on screen. */
+  private project(bodies: BodyView, lead: number, first: number): void {
     const { camera, colorBySpeed, speedScale } = this;
     const { n, x, y, vx, vy, m } = bodies;
     if (this.px.length < n) {
@@ -212,7 +212,7 @@ export class Canvas2DRenderer implements ViewOptions {
     const { cssWidth, cssHeight } = this;
 
     let k = 0;
-    for (let i = 0; i < n; i++) {
+    for (let i = first; i < n; i++) {
       const sx = camera.worldToScreenX(x[i] + vx[i] * lead);
       const sy = camera.worldToScreenY(y[i] + vy[i] * lead);
       const r = coreRadius(m[i]) * sizeScale;

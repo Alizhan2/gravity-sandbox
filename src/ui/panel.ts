@@ -20,6 +20,8 @@ export interface HudStats {
   msPerStep: number;
   /** Where the physics runs and how its results get here. */
   mode: string;
+  /** Bodies a black hole has swallowed; null if the scene has none. */
+  captured: number | null;
   /** Whether time is running (not paused, something to move). */
   running: boolean;
 }
@@ -28,7 +30,7 @@ export interface HudStats {
 const LEGEND: ReadonlyArray<readonly [string, string]> = [
   ['Space', 'pause'],
   ['R', 'reset'],
-  ['1–6', 'preset'],
+  ['1–7', 'preset'],
   ['C', 'center'],
   ['Wheel', 'zoom'],
   ['Right-drag', 'pan'],
@@ -49,6 +51,7 @@ export class Panel {
   private readonly stepRateValue: HTMLElement;
   private readonly stepCostValue: HTMLElement;
   private readonly modeValue: HTMLElement;
+  private readonly capturedValue: HTMLElement;
   private readonly controls: Control[] = [];
   private readoutsShownAt = Number.NEGATIVE_INFINITY;
   private bodiesShown = -1;
@@ -66,6 +69,8 @@ export class Panel {
     this.stepRateValue = addStat(hud, 'Steps/s', 'stat-steps');
     this.stepCostValue = addStat(hud, 'ms/step', 'stat-step-ms');
     this.stepCostValue.title = 'Mean time the CPU core or the GPU spends on one time step';
+    this.capturedValue = addStat(hud, 'Swallowed', 'stat-captured');
+    this.capturedValue.title = 'Bodies that came within two Schwarzschild radii of the black hole';
     this.modeValue = addStat(hud, 'Physics', 'stat-mode');
     this.modeValue.classList.add('mode');
 
@@ -116,6 +121,10 @@ export class Panel {
       setText(this.timeValue, stats.time.toFixed(2));
       setText(this.stepCostValue, stats.msPerStep > 0 ? formatMs(stats.msPerStep) : '–');
       setText(this.modeValue, stats.mode);
+      const hasHole = stats.captured !== null;
+      this.capturedValue.hidden = !hasHole;
+      (this.capturedValue.previousElementSibling as HTMLElement).hidden = !hasHole;
+      setText(this.capturedValue, (stats.captured ?? 0).toLocaleString('en-US'));
 
       // Slower than asked: the machine cannot keep up, and the simulation runs below its nominal speed.
       const behind = stats.running && stats.stepsPerSecond < BEHIND_RATIO * stats.targetStepsPerSecond;

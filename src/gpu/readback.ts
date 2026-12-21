@@ -3,7 +3,7 @@ import type { GpuBodies } from './bodies';
 /** The state of the bodies as float32, on its way through a mapped buffer. */
 export interface StateData {
   n: number;
-  /** x, y, m, – */
+  /** x, y, m, hole */
   position: Float32Array;
   /** vx, vy */
   velocity: Float32Array;

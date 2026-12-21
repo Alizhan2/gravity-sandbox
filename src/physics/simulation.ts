@@ -1,3 +1,4 @@
+import { captureBodies } from './blackHole';
 import { Bodies } from './bodies';
 import { kineticEnergy } from './energy';
 import { computeAccelerations, createForcePass } from './forces';
@@ -84,6 +85,11 @@ export class Simulation {
   /** Bodies absorbed by merging since the scene was loaded. */
   mergedCount = 0;
 
+  /** Schwarzschild radius of body 0 if the scene has a black hole, otherwise 0. */
+  holeRadius = 0;
+  /** Bodies the black hole has swallowed since the scene was loaded. */
+  capturedCount = 0;
+
   private readonly params: SimulationParams;
   private readonly pass = createForcePass();
   private pendingEvents = 0;
@@ -118,11 +124,18 @@ export class Simulation {
   /** Advances the system by one leapfrog step of length dt. */
   step(): void {
     const { bodies, pass } = this;
-    leapfrogStep(bodies, this.params.dt, this.params.eps, pass);
+    const captured = leapfrogStep(bodies, this.params.dt, this.params.eps, pass, this.holeRadius);
     this.time += this.params.dt;
     this.stepCount++;
     // U came out of the force pass for free; T is one O(n) sweep.
-    this.ledger.observe(kineticEnergy(bodies), pass.potential);
+    if (captured > 0) {
+      // The energy of what fell in is gone: an inelastic merger like any other.
+      this.capturedCount += captured;
+      this.ledger.rereference(kineticEnergy(bodies), pass.potential);
+      this.pendingEvents |= SimEvent.Merge;
+    } else {
+      this.ledger.observe(kineticEnergy(bodies), pass.potential);
+    }
     // Positions and velocities are synchronised here, so merging is well defined.
     // It acts on every pair that touched during the step, not only at its end.
     this.resolveMerges(this.params.dt);
@@ -132,6 +145,7 @@ export class Simulation {
   addBody(x: number, y: number, vx: number, vy: number, m: number): void {
     this.edit(SimEvent.BodyAdded, (bodies) => {
       bodies.add(x, y, vx, vy, m);
+      if (this.holeRadius > 0) this.capturedCount += captureBodies(bodies, this.holeRadius, 0);
     });
   }
 
@@ -159,10 +173,12 @@ export class Simulation {
   /**
    * Replaces the scene: clears the bodies, lets `fill` write new ones, applies
    * the parameters the scene comes with (the others keep their values), and
-   * restarts time and the energy reference.
+   * restarts time and the energy reference. With a `holeRadius` the first body
+   * is a black hole.
    */
-  load(fill: (bodies: Bodies) => void, params: Partial<SimulationParams> = {}): void {
+  load(fill: (bodies: Bodies) => void, params: Partial<SimulationParams> = {}, holeRadius = 0): void {
     Object.assign(this.params, validated(params));
+    this.holeRadius = checkNonNegative('holeRadius', holeRadius);
     this.bodies.clear();
     fill(this.bodies);
     this.restart();
@@ -220,6 +236,7 @@ export class Simulation {
     this.time = 0;
     this.stepCount = 0;
     this.mergedCount = 0;
+    this.capturedCount = 0;
     this.recompute();
     this.ledger.reset(kineticEnergy(this.bodies), this.pass.potential);
     this.pendingEvents = SimEvent.Reset;
@@ -228,7 +245,7 @@ export class Simulation {
 
   /** Accelerations and potential for the current positions, masses and ε. */
   private recompute(): void {
-    computeAccelerations(this.bodies, this.params.eps, this.pass);
+    computeAccelerations(this.bodies, this.params.eps, this.pass, this.holeRadius);
   }
 
   /**

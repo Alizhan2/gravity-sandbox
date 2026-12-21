@@ -22,7 +22,7 @@ const FONT = "10px ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, mon
 
 /** Marker colour per kind of event; when several coincide the first match wins. */
 const MARKERS: ReadonlyArray<{ mask: number; color: string; label: string }> = [
-  { mask: SimEvent.Merge, color: '#ff7a9a', label: 'merge' },
+  { mask: SimEvent.Merge, color: '#ff7a9a', label: 'merge / capture' },
   { mask: SimEvent.BodyAdded | SimEvent.BodyRemoved, color: '#ffcf7a', label: 'add / remove' },
   { mask: SimEvent.Softening | SimEvent.TimeStep, color: '#b79cff', label: 'ε or dt changed' },
 ];

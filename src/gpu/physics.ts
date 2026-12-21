@@ -177,7 +177,7 @@ export class GpuPhysics implements Physics {
 
     const { device } = this.gpu;
     const { bodies: store, dt, eps, speed, viewRadius } = scene;
-    const bodies = new GpuBodies(device, store);
+    const bodies = new GpuBodies(device, store, scene.holeRadius);
     bodies.setParams(eps, dt);
     let potential = 0;
     await this.computeForces(bodies, ({ n: count, field }) => {
@@ -209,7 +209,18 @@ export class GpuPhysics implements Physics {
     const { totalSteps, totalStepMs } = this.snapshot.info;
     this.snapshot = new Snapshot(Math.max(1, store.n));
     this.snapshot.write(
-      { ...this.snapshot.info, scene: number, viewRadius, dt, eps, speed, totalSteps, totalStepMs },
+      {
+        ...this.snapshot.info,
+        scene: number,
+        viewRadius,
+        dt,
+        eps,
+        speed,
+        holeRadius: bodies.holeRadius,
+        captured: 0,
+        totalSteps,
+        totalStepMs,
+      },
       store,
     );
     this.readings++;
@@ -317,16 +328,26 @@ export class GpuPhysics implements Physics {
     const { snapshot } = this;
     const { n, position, velocity, field } = data;
     let twiceKinetic = 0;
+    let swallowed = 0;
     for (let i = 0; i < n; i++) {
       const vx = velocity[2 * i];
       const vy = velocity[2 * i + 1];
       snapshot.x[i] = position[4 * i];
       snapshot.y[i] = position[4 * i + 1];
+      if (position[4 * i + 3] > 0) swallowed++;
       snapshot.vx[i] = vx;
       snapshot.vy[i] = vy;
       twiceKinetic += snapshot.m[i] * (vx * vx + vy * vy);
     }
     this.readings++;
+    // The hole itself carries the mark, too.
+    const captured = Math.max(0, swallowed - 1);
+    if (captured > snapshot.info.captured) {
+      // The energy of what fell in is gone, as after a merger on the CPU.
+      snapshot.info.captured = captured;
+      entry = 'rereference';
+      events |= SimEvent.Merge;
+    }
     this.ledger[entry](0.5 * twiceKinetic, potentialOf(snapshot.m, field, n));
     this.events |= events;
     this.sendSample(time);

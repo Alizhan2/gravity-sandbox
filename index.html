@@ -28,6 +28,8 @@
     <script src="/coi-serviceworker.js"></script>
   </head>
   <body>
+    <!-- The sky, which the pictures above it are blended onto. -->
+    <canvas id="sky" hidden></canvas>
     <!-- The picture of the GPU renderer. #sim, which takes all input, lies on top of it. -->
     <canvas id="gpu" hidden></canvas>
     <canvas id="sim" aria-label="Gravity simulation. Click to place a star, drag to launch it, scroll to zoom, right-drag to pan."></canvas>

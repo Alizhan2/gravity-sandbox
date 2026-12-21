@@ -1,4 +1,5 @@
 import { binaryStar } from './binary';
+import { blackHole } from './blackHole';
 import { emptySpace } from './empty';
 import { figureEight } from './figureEight';
 import { galaxyCollision } from './galaxyCollision';
@@ -59,6 +60,14 @@ export const PRESETS: readonly Preset[] = [
     build: figureEight,
   },
   {
+    id: 'black-hole',
+    name: 'Black hole',
+    hint: 'A star cluster is torn apart by a black hole that bends the light of the galaxies behind it.',
+    usesBodyCount: true,
+    starMass: 0.01,
+    build: blackHole,
+  },
+  {
     id: 'empty',
     name: 'Empty space',
     hint: 'Clear everything and place the stars by hand.',
@@ -68,4 +77,4 @@ export const PRESETS: readonly Preset[] = [
 ];
 
 /** The scene shown when the page opens. */
-export const INITIAL_PRESET: Preset = PRESETS[0];
+export const INITIAL_PRESET: Preset = PRESETS[5];

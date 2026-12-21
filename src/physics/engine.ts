@@ -140,7 +140,7 @@ export class PhysicsEngine {
       dt: scene.dt,
       eps: scene.eps,
       mergeEnabled: scene.mergeEnabled,
-    });
+    }, scene.holeRadius);
     this.setSpeed(scene.speed);
     this.info.scene = seq;
     this.info.viewRadius = scene.viewRadius;
@@ -179,6 +179,8 @@ export class PhysicsEngine {
     info.eps = sim.eps;
     info.mergeEnabled = sim.mergeEnabled ? 1 : 0;
     info.mergeRadius = sim.mergeRadius;
+    info.holeRadius = sim.holeRadius;
+    info.captured = sim.capturedCount;
     this.unpublished = !this.host.publisher.publish(info, sim.bodies);
   }
 

@@ -14,6 +14,8 @@ export interface FrameInfo {
    * only — the state is untouched.
    */
   lead: number;
+  /** Body 0 is a black hole: it is not drawn as a star. */
+  hasHole: boolean;
 }
 
 /** What the user can choose about the picture; the same for both renderers. */

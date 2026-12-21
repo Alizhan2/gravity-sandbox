@@ -17,13 +17,16 @@ export class Kernels {
   private constructor(
     private readonly device: GPUDevice,
     private readonly forces: Kernel,
+    /** The same with a black hole in it. A pipeline of its own, so that other scenes do not pay for it. */
+    private readonly holeForces: Kernel,
+    private readonly capture: Kernel,
     private readonly kickDrift: Kernel,
     private readonly kick: Kernel,
   ) {}
 
   /** Compiles the shaders; rejects if they do not. */
   static async create(device: GPUDevice): Promise<Kernels> {
-    const kernels = async (code: string, entryPoints: string[], bindings: BindingKind[]): Promise<Kernel[]> => {
+    const kernels = async (code: string, entryPoints: string[], bindings: BindingKind[], extra: Record<string, number> = {}): Promise<Kernel[]> => {
       const module = device.createShaderModule({ code });
       const layout = device.createBindGroupLayout({
         entries: bindings.map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } })),
@@ -35,22 +38,24 @@ export class Kernels {
           pipeline: await device.createComputePipelineAsync({
             label: entryPoint,
             layout: pipelineLayout,
-            compute: { module, entryPoint, constants: { TILE } },
+            compute: { module, entryPoint, constants: { TILE, ...extra } },
           }),
         })),
       );
     };
-    const [[forces], [kickDrift, kick]] = await Promise.all([
-      kernels(forcesCode, ['forces'], ['uniform', 'read-only-storage', 'storage']),
-      kernels(kickCode, ['kickDrift', 'kick'], ['uniform', 'storage', 'read-only-storage', 'storage']),
+    const forceBindings: BindingKind[] = ['uniform', 'read-only-storage', 'storage'];
+    const [[forces], [holeForces], [kickDrift, capture, kick]] = await Promise.all([
+      kernels(forcesCode, ['forces'], forceBindings, { HOLE: 0 }),
+      kernels(forcesCode, ['forces'], forceBindings, { HOLE: 1 }),
+      kernels(kickCode, ['kickDrift', 'capture', 'kick'], ['uniform', 'storage', 'read-only-storage', 'storage']),
     ]);
-    return new Kernels(device, forces, kickDrift, kick);
+    return new Kernels(device, forces, holeForces, capture, kickDrift, kick);
   }
 
   /** Accelerations and potentials of the current positions, masses and ε. */
   encodeForces(pass: GPUComputePassEncoder, bodies: GpuBodies): void {
     if (bodies.n === 0) return;
-    pass.setPipeline(this.forces.pipeline);
+    pass.setPipeline((bodies.holeRadius > 0 ? this.holeForces : this.forces).pipeline);
     pass.setBindGroup(0, this.groups(bodies).forces);
     pass.dispatchWorkgroups(bodies.tiles);
   }
@@ -65,6 +70,10 @@ export class Kernels {
     pass.setPipeline(this.kickDrift.pipeline);
     pass.setBindGroup(0, kick);
     pass.dispatchWorkgroups(bodies.tiles);
+    if (bodies.holeRadius > 0) {
+      pass.setPipeline(this.capture.pipeline);
+      pass.dispatchWorkgroups(bodies.tiles);
+    }
     this.encodeForces(pass, bodies);
     pass.setPipeline(this.kick.pipeline);
     pass.setBindGroup(0, kick);

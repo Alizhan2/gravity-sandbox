@@ -5,7 +5,7 @@ import type { Camera } from './render/camera';
 import { framingOf } from './render/framing';
 
 /** Mass range offered for a hand-placed star, in N-body mass units; the default is the unit mass. */
-export const STAR_MASS = { min: 0.01, max: 100, initial: 1 } as const;
+export const STAR_MASS = { min: 0.001, max: 100, initial: 1 } as const;
 
 /** The camera shows a scene's view radius plus this much: nothing touches the edge of the window. */
 const VIEW_MARGIN = 1.1;
@@ -29,7 +29,7 @@ function randomSeed(): number {
  */
 export class Session {
   /** Mass given to a star placed by hand. */
-  starMass: number = STAR_MASS.initial;
+  starMass: number = INITIAL_PRESET.starMass ?? STAR_MASS.initial;
   /** Requested number of bodies for the presets that take one; every backend has its own. */
   private readonly bodyCounts = new Map<Backend, number>();
 
@@ -138,6 +138,9 @@ export class Session {
 
   /** Makes the preset's scene the simulation: bodies, parameters, speed and view. */
   loadPreset(preset: Preset, seed: number = randomSeed()): void {
+    if (preset !== this.currentPreset && (preset.starMass ?? this.currentPreset.starMass) !== undefined) {
+      this.starMass = preset.starMass ?? STAR_MASS.initial;
+    }
     this.currentPreset = preset;
     this.seed = seed;
     this.physics.loadPreset(preset.id, this.bodyCount, seed);

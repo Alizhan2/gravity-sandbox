@@ -33,8 +33,11 @@ export function createForcePass(): ForcePass {
  *
  * Because every pair contributes equal and opposite m·a, total momentum is
  * conserved to roundoff regardless of ε or dt.
+ *
+ * With `holeRadius` > 0 body 0 is a black hole of that Schwarzschild radius,
+ * whose pairs follow another law: see addHoleForces().
  */
-export function computeAccelerations(bodies: Bodies, eps: number, pass: ForcePass): number {
+export function computeAccelerations(bodies: Bodies, eps: number, pass: ForcePass, holeRadius = 0): number {
   const { n, x, y, ax, ay, m } = bodies;
   const eps2 = eps * eps;
   let potential = 0;
@@ -45,7 +48,7 @@ export function computeAccelerations(bodies: Bodies, eps: number, pass: ForcePas
     ay[i] = 0;
   }
 
-  for (let i = 0; i < n; i++) {
+  for (let i = holeRadius > 0 ? 1 : 0; i < n; i++) {
     const xi = x[i];
     const yi = y[i];
     const mi = m[i];
@@ -76,7 +79,35 @@ export function computeAccelerations(bodies: Bodies, eps: number, pass: ForcePas
     ay[i] += ayi;
   }
 
+  if (holeRadius > 0) potential += addHoleForces(bodies, holeRadius);
   pass.potential = potential;
   pass.minDist2 = minDist2;
+  return potential;
+}
+
+/**
+ * The pairs of the black hole (body 0) with everything else, in the
+ * Paczyński–Wiita potential described in blackHole.ts:
+ *
+ *   U = −G M m / (r − r_s),   |F| = G M m / (r − r_s)²
+ *
+ * Not softened: bodies that come closer than 2 r_s are swallowed before their
+ * force is ever needed. The floor under r − r_s only matters for a star put
+ * right on top of the hole by hand. Returns the potential energy of the pairs.
+ */
+function addHoleForces({ n, x, y, ax, ay, m }: Bodies, rs: number): number {
+  let potential = 0;
+  for (let j = 1; j < n; j++) {
+    const dx = x[j] - x[0];
+    const dy = y[j] - y[0];
+    const r = Math.sqrt(dx * dx + dy * dy);
+    const gap = Math.max(r - rs, rs);
+    const s = G / (gap * gap * Math.max(r, rs));
+    ax[0] += s * m[j] * dx;
+    ay[0] += s * m[j] * dy;
+    ax[j] -= s * m[0] * dx;
+    ay[j] -= s * m[0] * dy;
+    potential -= (G * m[0] * m[j]) / gap;
+  }
   return potential;
 }

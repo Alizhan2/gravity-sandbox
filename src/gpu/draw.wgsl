@@ -62,7 +62,9 @@ struct Sprite {
 
 fn sprite(vertex: u32, body: u32, scale: f32, alpha: f32) -> Sprite {
   let at = corner(vertex);
-  let radius = HALO_RATIO * look[body].x * view.sizeScale * scale; // CSS pixels
+  // A black hole and what it has swallowed give no light: a quad of size zero.
+  let visible = select(1.0, 0.0, position[body].w > 0.0);
+  let radius = visible * HALO_RATIO * look[body].x * view.sizeScale * scale; // CSS pixels
   let world = position[body].xy + velocity[body] * view.lead;
   var out: Sprite;
   out.position = vec4f(toClip(world) + at * radius * view.pixel, 0.0, 1.0);
@@ -111,7 +113,8 @@ fn trail(@builtin(vertex_index) vertex: u32, @builtin(instance_index) body: u32)
   let path = v * view.span * view.scale / view.pixel; // CSS pixels
   let distance = length(path);
   let along = select(vec2f(0.0), path / distance, distance > 1e-6);
-  let reach = 0.5 * (view.trailWidth + view.devicePixel); // half the line and its soft edge
+  let visible = select(1.0, 0.0, position[body].w > 0.0);
+  let reach = visible * 0.5 * (view.trailWidth + view.devicePixel); // half the line and its soft edge
   let offset = vec2f(-along.y, along.x) * at.y * reach - path * (0.5 - 0.5 * at.x);
   var out: Segment;
   out.position = vec4f(toClip(head) + offset * view.pixel, 0.0, 1.0);

@@ -1,3 +1,4 @@
+import { captureBodies } from './blackHole';
 import type { Bodies } from './bodies';
 import { computeAccelerations, type ForcePass } from './forces';
 
@@ -21,22 +22,27 @@ import { computeAccelerations, type ForcePass } from './forces';
  * PRECONDITION: ax, ay hold a(x(t)) on entry. Anything that changes positions,
  * masses, the body count or ε outside this function must recompute them first
  * (the Simulation class does). On exit `pass` describes the new positions.
+ *
+ * With `holeRadius` > 0 body 0 is a black hole (blackHole.ts), which swallows what
+ * the drift brings too close. Returns how many bodies it did.
  */
-export function leapfrogStep(bodies: Bodies, dt: number, eps: number, pass: ForcePass): void {
-  const { n, x, y, vx, vy, ax, ay } = bodies;
+export function leapfrogStep(bodies: Bodies, dt: number, eps: number, pass: ForcePass, holeRadius = 0): number {
+  const { x, y, vx, vy, ax, ay } = bodies;
   const half = 0.5 * dt;
 
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < bodies.n; i++) {
     vx[i] += ax[i] * half;
     vy[i] += ay[i] * half;
     x[i] += vx[i] * dt;
     y[i] += vy[i] * dt;
   }
 
-  computeAccelerations(bodies, eps, pass);
+  const captured = holeRadius > 0 ? captureBodies(bodies, holeRadius, dt) : 0;
+  computeAccelerations(bodies, eps, pass, holeRadius);
 
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < bodies.n; i++) {
     vx[i] += ax[i] * half;
     vy[i] += ay[i] * half;
   }
+  return captured;
 }

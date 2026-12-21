@@ -1,26 +1,27 @@
 # Gravity Sandbox
 
-An interactive gravitational N-body simulation in the browser. Launch stars, collide galaxies, and watch a live graph of how honest the integrator is.
+An interactive gravitational N-body simulation in the browser. Feed a black hole that bends the light behind it, collide galaxies, and watch a live graph of how honest the integrator is.
 
 **[Live demo](https://alizhan2.github.io/gravity-sandbox/)** (on the first visit the page reloads itself once, see [Architecture](#architecture))
 
-![Two disc galaxies passing each other and pulling out tidal tails](docs/galaxy-collision.gif)
+![A star cluster is torn apart by a black hole while the light of a galaxy behind it is bent into a ring](docs/black-hole.gif)
 
-*Galaxy collision with 3,000 bodies, computed and drawn with WebGPU. Recorded frame by frame, so the playback speed is not a benchmark.*
+*A black hole tears a star cluster apart. The large ring is a galaxy behind it, seen through the gravitational lens. 2,500 bodies on the WebGPU backend, recorded frame by frame, so the playback speed is not a benchmark.*
 
 ## Features
 
 - **Direct summation.** Every pair of bodies attracts, with no tree or mesh approximation.
 - **Two backends.** Double precision in a Web Worker, or single precision in WebGPU compute shaders. If WebGPU is missing or the device is lost, the app falls back to the CPU.
 - **A live energy-error graph.** It shows $|\Delta E/E_0|$ on a logarithmic axis and marks every event that changes the energy for a legitimate reason.
-- **Five presets:** Plummer cluster, binary star, solar system, galaxy collision and the figure-eight orbit. There is also an empty scene for your own systems.
+- **A black hole** with an innermost stable orbit, precessing ellipses, tidal disruption, capture, and gravitational lensing of the sky behind it.
+- **Five more presets:** Plummer cluster, binary star, solar system, galaxy collision and the figure-eight orbit. There is also an empty scene for your own systems.
 - **A built-in benchmark** that shows how many bodies your machine simulates at 60 frames per second.
 - **Glowing stars** with additive blending, colour by speed (slow red to fast blue) and fading trails.
-- **No runtime dependencies.** Plain TypeScript, Canvas 2D and WebGPU.
+- **No runtime dependencies.** Plain TypeScript, Canvas 2D, WebGL and WebGPU.
 
-![The interface: figure-eight orbit, control panel and energy-error graph](docs/interface.png)
+![The interface: black hole scene, control panel and energy-error graph](docs/interface.jpg)
 
-*The numbers in the corner come from a machine without a GPU.*
+*The numbers in the corner come from a machine without a GPU, where everything is drawn in software.*
 
 ## Controls
 
@@ -33,8 +34,8 @@ An interactive gravitational N-body simulation in the browser. Launch stars, col
 | <kbd>Space</kbd> | Pause or resume |
 | <kbd>R</kbd> | Reset the scene |
 | <kbd>C</kbd> | Center the view |
-| <kbd>1</kbd>–<kbd>5</kbd> | Load a preset |
-| <kbd>6</kbd> | Empty space |
+| <kbd>1</kbd>–<kbd>6</kbd> | Load a preset |
+| <kbd>7</kbd> | Empty space |
 
 The panel also has single stepping, the simulation speed, the time step, the softening length, the number of bodies, the mass of new stars, merging and the display options.
 
@@ -55,6 +56,30 @@ U = -\sum_{i \lt j} \frac{G m_i m_j}{\sqrt{r_{ij}^2 + \varepsilon^2}}
 ```
 
 so $E = T + U$ is the conserved energy of the softened system, and the one the graph tracks. On the CPU each pair is evaluated once and applied to both bodies (Newton's third law), which conserves momentum to rounding error.
+
+### The black hole
+
+In the black hole scene, the hole attracts every other body through the pseudo-Newtonian potential of Paczyński & Wiita (1980), where $r_s = 2GM/c^2$ is its Schwarzschild radius:
+
+```math
+\Phi(r) = -\frac{GM}{r - r_s}
+```
+
+This is **not general relativity**, but it reproduces what matters most for orbits around a hole that does not spin:
+
+- The innermost stable circular orbit is at $3 r_s$ and the marginally bound orbit at $2 r_s$, both exactly as in general relativity.
+- Ellipses precess. Far from the hole they do so at two thirds of Einstein's rate.
+- Bodies that come within $2 r_s$ are swallowed, because no bound orbit turns around inside that radius. On the CPU the hole takes on their mass and momentum. On the GPU it takes on their mass only, which neglects a recoil of the order of the mass ratio.
+
+The potential depends only on position, so leapfrog and the energy graph work as before. The tests check the stability limit, the precession rate and the conservation laws.
+
+**The sky** is seen through the lens of the hole. A light ray that arrives next to it at the point $\mathbf{x}$, measured from the hole, comes from the direction
+
+```math
+\boldsymbol{\beta} = \mathbf{x} - R^2 \frac{\mathbf{x}}{|\mathbf{x}|^2}, \qquad R^2 = \frac{4GM}{c^2} D = 2 r_s D
+```
+
+with $D$ the distance of the sky behind the hole. A galaxy right behind it appears as an Einstein ring of radius $R$, and one beside it as two images. The dark disc is the shadow of the hole, with its exact radius $\tfrac{3\sqrt{3}}{2} r_s$. The lens formula holds for weak fields, so close to the shadow the picture is only approximate. The sizes and distances are chosen to fit on a screen, the sky is computer-generated, and the brightness of the thin photon ring is an artistic choice. The bodies of the simulation lie in the plane of the hole and are not lensed.
 
 ### Leapfrog integrator
 
@@ -77,7 +102,7 @@ The number of steps per second does not depend on the display: at 1× speed it i
 The graph shows $|E - E_0| / |E_0|$. Some events change the energy without being integrator error, so they are kept out of the curve and marked on it:
 
 - **Adding a star or changing $\varepsilon$** moves $E_0$ by the energy jump.
-- **Merging or changing $\Delta t$** starts the measurement again.
+- **Merging, falling into the black hole or changing $\Delta t$** starts the measurement again.
 
 The label next to the graph shows the precision in use, `CPU f64` or `GPU f32`.
 
@@ -103,9 +128,13 @@ The sphere is then projected onto the plane, and **a projected sphere is not an 
 
 The cluster starts without a global collapse or expansion, but it is not a stationary solution and slowly relaxes.
 
+**Black hole.** A star cluster on an eccentric orbit around a hole of a hundred times its mass, with a disc of light bodies. The orbit dips below the tidal radius, so the cluster is pulled out into a stream that winds around the hole.
+
 **Binary star.** Two unequal stars on a circular orbit with $\omega^2 = G(m_1 + m_2)/d^3$.
 
 **Solar system.** A heavy star and eight light planets on circular orbits, with distances compressed to fit one screen.
+
+![Two disc galaxies passing each other and pulling out tidal tails](docs/galaxy-collision.gif)
 
 **Galaxy collision.** Two rotating discs around heavy centres, launched on an off-centre, bound orbit. Both spin in the direction of the encounter, which draws out long tidal tails.
 
@@ -118,7 +147,7 @@ The cluster starts without a global collapse or expansion, but it is not a stati
 | `src/physics/` | Forces, integrator, energy, merging, and the worker that runs them |
 | `src/gpu/` | WebGPU device, compute and render pipelines, WGSL shaders |
 | `src/presets/` | Initial conditions |
-| `src/render/` | Canvas 2D renderer, camera, colours, trails |
+| `src/render/` | Canvas 2D renderer, camera, colours, trails, and the sky with its lens (WebGL) |
 | `src/ui/` | Panel, energy graph, hotkeys, mouse input |
 | `src/session.ts` | The single owner of the user-facing state |
 
@@ -142,6 +171,8 @@ Everything below was measured in a Linux container with 4 virtual CPUs and **no 
 - **Reversibility.** 200 bodies integrated 200 steps forward and back return to their starting positions within $2 \times 10^{-15}$.
 - **GPU accelerations** compared with a float64 sum (N = 1,000 and 1,777): median relative error $1.6 \times 10^{-7}$, maximum $1.5 \times 10^{-5}$.
 
+- **Black hole, GPU against CPU.** After 200 steps with 1,000 bodies the positions differ by $8 \times 10^{-7}$ (median) and $1.6 \times 10^{-5}$ (maximum) length units. After 1,000 steps both had swallowed the same number of bodies, five.
+
 Peak energy error of the two backends:
 
 | Scene | Steps | CPU, float64 | GPU, float32 |
@@ -155,7 +186,7 @@ In small, precise scenes float32 rounding dominates. In the galaxy collision the
 
 ### CPU speed
 
-Plummer cluster at 1× speed (target 60 steps/s), headless Chromium 158, production build:
+Plummer cluster at 1× speed (target 60 steps/s), headless Chromium 158, production build, measured before the deep sky was added:
 
 | N | Steps/s | ms/step |
 |---|---|---|
@@ -203,6 +234,7 @@ All of them are development tools; nothing is bundled into the page.
 
 - S. J. Aarseth, M. Hénon, R. Wielen (1974). *A comparison of numerical methods for the study of star cluster dynamics.* Astronomy & Astrophysics 37, 183.
 - H. C. Plummer (1911). *On the problem of distribution in globular star clusters.* MNRAS 71, 460.
+- B. Paczyński, P. J. Wiita (1980). *Thick accretion disks and supercritical luminosities.* Astronomy & Astrophysics 88, 23.
 - C. Moore (1993). *Braids in classical dynamics.* Physical Review Letters 70, 3675.
 - A. Chenciner, R. Montgomery (2000). *A remarkable periodic solution of the three-body problem in the case of equal masses.* Annals of Mathematics 152, 881.
 - L. Nyland, M. Harris, J. Prins (2007). *Fast N-body simulation with CUDA.* GPU Gems 3, chapter 31.

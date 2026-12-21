@@ -8,6 +8,8 @@ import { coreRadius, flareAlpha } from '../render/stars';
  */
 export const TILE = 64;
 
+/** struct Params { tiles: u32, n: u32, eps2: f32, dt: f32, hole: f32 }, and room to spare. */
+const PARAMS_BYTES = 32;
 const VEC4 = 16;
 const VEC2 = 8;
 /** Slots allocated beyond the bodies of a scene, for stars placed by hand. */
@@ -38,13 +40,16 @@ export function packBodies({ n, x, y, vx, vy, m }: BodyView): Record<'position' 
 /**
  * The state of the simulation in GPU memory, as float32:
  *
- *   position  (x, y, m, –)      velocity  (vx, vy)
+ *   position  (x, y, m, hole)   velocity  (vx, vy)
  *   field     (ax, ay, φ, –)    look      (core radius in px, flare opacity)
  *
  * Bodies occupy slots [0, n). The force pass runs over whole tiles, so the
  * slots up to the next multiple of TILE must hold zero mass: WebGPU hands out
  * zeroed buffers, nothing ever writes there before a body does, and bodies are
  * never removed (merging is CPU only).
+ *
+ * In a scene with a black hole, `hole` is 1 for body 0 and for every body it has
+ * swallowed: those keep their slot and travel with it, see capture in kick.wgsl.
  */
 export class GpuBodies {
   n: number;
@@ -62,15 +67,18 @@ export class GpuBodies {
   constructor(
     private readonly device: GPUDevice,
     bodies: BodyView,
+    /** Schwarzschild radius of body 0, or 0 if it is no black hole. */
+    readonly holeRadius = 0,
   ) {
     this.n = bodies.n;
     this.params = device.createBuffer({
       label: 'params',
-      size: VEC4,
+      size: PARAMS_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.allocate(paddedCount(bodies.n + SPARE_SLOTS));
     this.write(0, bodies);
+    if (holeRadius > 0) device.queue.writeBuffer(this.position, 12, new Float32Array([1]));
   }
 
   /** Most bodies the buffers of this device can hold. */
@@ -86,10 +94,9 @@ export class GpuBodies {
 
   /** Uploads what the shaders need to know: call after a change of n, ε or dt. */
   setParams(eps: number, dt: number): void {
-    // struct Params { tiles: u32, n: u32, eps2: f32, dt: f32 }
-    const data = new ArrayBuffer(VEC4);
+    const data = new ArrayBuffer(PARAMS_BYTES);
     new Uint32Array(data, 0, 2).set([this.tiles, this.n]);
-    new Float32Array(data, 8, 2).set([eps * eps, dt]);
+    new Float32Array(data, 8, 3).set([eps * eps, dt, this.holeRadius]);
     this.device.queue.writeBuffer(this.params, 0, data);
   }
 
