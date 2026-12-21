@@ -1,25 +1,34 @@
-import { fall, hovering, infall, localSpeed, timeDilation, type Observer } from './observer';
+import { Kerr, type Vec3 } from './kerr';
+import { Observer } from './observer';
 import { CinemaRenderer } from './renderer';
-
-type Vec3 = [number, number, number];
 
 /** Schwarzschild radius of Sagittarius A*, the black hole in the middle of our galaxy (4.3 million suns), in km. */
 const SGR_A_RADIUS_KM = 12.7e6;
 /** r_s / c for it, in seconds. */
 const SGR_A_SECONDS = 42.4;
 
+/** Rotation of the hole, in units of the most that is possible. */
+const FIRST_SPIN = 0.8;
+/** Gas that falls in cannot spin a hole up any further (Thorne 1974). */
+const MAX_SPIN = 0.998;
 const START = { r: 21, latitude: 0.13, longitude: -1.9 };
+/** The way we look at M87*: almost along its axis, 17 degrees off. */
+const TELESCOPE = { r: 13.5, latitude: (73 * Math.PI) / 180, roll: -1.6 };
 /** Hovering closer than this would take a rocket beyond all reason, and shows nothing but black. */
 const NEAREST = 1.25;
 const FARTHEST = 45;
 const MAX_LATITUDE = 1.45;
-/** r_s / c per second while hovering: the inner edge of the disc goes round in nine seconds. */
-const TIME_RATE = 5;
+/** r_s / c per second while hovering. */
+const TIME_RATE = 4;
 /** Slow flight around the hole until the user takes over, in radians per second. */
 const DRIFT = 0.025;
 const ROLL = -0.07;
 const EXPOSURE = 1.7;
-/** The fall ends here: in front of the singularity, where the theory ends as well. */
+/**
+ * The fall ends in front of the singularity, or, if the hole rotates, at its
+ * inner horizon: what the equations say about the region behind it is not
+ * believed to be true of real black holes.
+ */
 const END = 0.03;
 
 /**
@@ -42,16 +51,25 @@ export class Cinema {
   private readonly facts = document.createElement('dl');
   private readonly message = document.createElement('p');
   private readonly fallButton: HTMLButtonElement;
+  private readonly telescopeButton: HTMLButtonElement;
+  private readonly spinSlider = document.createElement('input');
   private renderer: CinemaRenderer | null = null;
 
-  private observer: Observer = hovering(START.r);
+  private hole = new Kerr(FIRST_SPIN);
+  private distance = START.r;
+  private observer = new Observer(this.hole, [START.r, 0, 0]);
   private targetRadius = START.r;
   private latitude = START.latitude;
   private longitude = START.longitude;
   /** Direction of view relative to the hole: sideways and up. */
   private yaw = 0;
   private pitch = 0;
+  private roll = ROLL;
+  /** Seconds since the telescope was switched on; null = off. */
+  private telescope: number | null = null;
   private falling = false;
+  /** The edge of the ergosphere has been announced. */
+  private dragged = false;
   private fade = 0;
   private touched = false;
   private disc = true;
@@ -95,11 +113,14 @@ export class Cinema {
     });
     disc.title = 'Hot gas around the black hole. Without it only the bent light of the stars is left.';
     disc.setAttribute('aria-pressed', 'true');
+    this.telescopeButton = this.button('cinema-telescope', 'Telescope', () => this.setTelescope(this.telescope === null));
+    this.telescopeButton.title = 'What a radio telescope as large as the Earth would see from 55 million light years away.';
+    this.telescopeButton.setAttribute('aria-pressed', 'false');
     const leave = this.button('cinema-close', 'Open the sandbox', () => this.close());
     leave.classList.add('primary');
     const bar = document.createElement('div');
     bar.className = 'cinema-bar';
-    bar.append(this.fallButton, shift, disc, leave);
+    bar.append(this.fallButton, this.telescopeButton, this.createSpinControl(), shift, disc, leave);
     const hint = document.createElement('p');
     hint.className = 'cinema-hint';
     hint.textContent = 'Drag to fly around · scroll to move closer';
@@ -125,6 +146,8 @@ export class Cinema {
     this.returnToOrbit();
     this.fade = 0;
     this.touched = false;
+    this.telescope = null;
+    this.telescopeButton.setAttribute('aria-pressed', 'false');
     this.latitude = START.latitude;
     this.longitude = START.longitude;
     this.last = performance.now();
@@ -140,16 +163,47 @@ export class Cinema {
     this.onToggle();
   }
 
+  private createSpinControl(): HTMLElement {
+    const { spinSlider: input } = this;
+    const label = document.createElement('label');
+    label.className = 'cinema-spin';
+    label.title = 'How fast the black hole rotates, compared to the fastest that is possible.';
+    const value = document.createElement('output');
+    Object.assign(input, { id: 'cinema-spin', type: 'range', min: '0', max: String(MAX_SPIN), step: '0.002', value: String(FIRST_SPIN) });
+    const update = (): void => {
+      const spin = Number(input.value);
+      value.textContent = `${(100 * spin).toFixed(spin > 0.99 ? 1 : 0)} %`;
+      this.hole = new Kerr(spin);
+    };
+    input.addEventListener('input', update);
+    update();
+    label.append('Rotation', input, value);
+    return label;
+  }
+
+  private setTelescope(on: boolean): void {
+    if (on && this.falling) this.returnToOrbit();
+    this.telescope = on ? 0 : null;
+    this.telescopeButton.setAttribute('aria-pressed', String(on));
+    this.targetRadius = on ? TELESCOPE.r : START.r;
+    this.touched = on;
+    this.say(on ? 'In radio light, first perfectly sharp, and then as blurred as a telescope as large as the Earth sees it.' : '');
+  }
+
   private letGo(): void {
+    if (this.telescope !== null) this.setTelescope(false);
+    this.spinSlider.disabled = true;
     this.falling = true;
+    this.dragged = false;
     this.fallButton.textContent = 'Back to orbit';
     this.say('You have let go. From now on you are weightless.');
   }
 
   private returnToOrbit(): void {
     this.falling = false;
+    this.spinSlider.disabled = false;
     this.fallButton.textContent = 'Fall in';
-    this.observer = hovering(START.r);
+    this.distance = START.r;
     this.targetRadius = START.r;
     this.yaw = 0;
     this.pitch = 0;
@@ -171,17 +225,18 @@ export class Cinema {
     const height = Math.max(1, Math.round(this.canvas.clientHeight * ratio));
     if (this.scale === 0) this.scale = Math.min(1, Math.max(MIN_SCALE, Math.sqrt(FIRST_PIXELS / (width * height))));
 
-    const { direction, axes } = this.pose();
+    const { observer, telescope } = this;
     this.renderer?.render(
       {
-        observer: this.observer,
-        direction,
-        axes,
+        observer,
+        frame: this.frameOf(observer),
         time: this.time,
         disc: this.disc,
         shift: this.shift,
         exposure: EXPOSURE,
         fade: Math.min(1, this.fade),
+        // The picture is shown sharp for a moment before it blurs.
+        telescope: telescope === null ? null : smoothstep(3, 5.5, telescope),
       },
       width,
       height,
@@ -199,41 +254,66 @@ export class Cinema {
       this.time += TIME_RATE * dt;
       if (!this.touched) this.longitude += DRIFT * dt;
       // Glide to the distance asked for.
-      const r = this.observer.r * (this.targetRadius / this.observer.r) ** (1 - Math.exp(-5 * dt));
-      this.observer = hovering(r);
+      this.distance *= (this.targetRadius / this.distance) ** (1 - Math.exp(-5 * dt));
+      const glide = 1 - Math.exp(-2.5 * dt);
+      if (this.telescope !== null) {
+        this.telescope += dt;
+        if (this.telescope < 3) this.latitude += (TELESCOPE.latitude - this.latitude) * glide;
+      }
+      this.roll += ((this.telescope === null ? ROLL : TELESCOPE.roll) - this.roll) * glide;
+      const flat = this.distance * Math.cos(this.latitude);
+      this.observer = new Observer(this.hole, [
+        flat * Math.cos(this.longitude),
+        flat * Math.sin(this.longitude),
+        this.distance * Math.sin(this.latitude),
+      ]);
       return;
     }
-    const { observer } = this;
+    const { observer, hole } = this;
     const before = observer.r;
     // Slow motion, more so the closer it gets: the last stretch takes less than r_s / c.
     const dtau = dt * (0.07 + 0.28 * before ** 1.3);
     const parts = 8;
-    for (let i = 0; i < parts; i++) fall(observer, dtau / parts);
+    const end = Math.max(END, 1.02 * hole.innerHorizon);
+    for (let i = 0; i < parts && observer.r > end; i++) observer.fall(dtau / parts);
     this.time += dtau;
-    if (before > 3 && observer.r <= 3) this.say('Last stable orbit. From here on in, nothing can circle the hole for long.');
-    if (before > 1.5 && observer.r <= 1.5) this.say('Photon sphere. Light itself goes round in circles here.');
-    if (before > 1 && observer.r <= 1) this.say('Event horizon crossed. You felt nothing, and there is no way back.');
-    if (before > 0.4 && observer.r <= 0.4) this.say('The whole universe shrinks to a ring.');
-    if (observer.r <= END) {
+    const passed = (r: number): boolean => before > r && observer.r <= r;
+    const rotates = hole.spin > 0.05;
+    if (passed(hole.isco)) this.say('Last stable orbit. From here on in, nothing can circle the hole for long.');
+    if (rotates ? observer.timeDilation === null && !this.dragged : passed(hole.photonOrbit)) {
+      this.dragged = true;
+      this.say(
+        rotates
+          ? 'Ergosphere. Space itself is dragged around here, and nobody can stand still.'
+          : 'Photon sphere. Light itself goes round in circles here.',
+      );
+    }
+    if (passed(hole.horizon)) this.say('Event horizon crossed. You felt nothing, and there is no way back.');
+    if (passed(end + 0.3 * (hole.horizon - end))) this.say('All that is left of the universe is behind you.');
+    if (observer.r <= end) {
       this.returnToOrbit();
-      this.say('That was the singularity. Known physics ends there.');
+      this.say(
+        end > END
+          ? 'That was the inner horizon. What lies behind it, nobody knows.'
+          : 'That was the singularity. Known physics ends there.',
+      );
     }
   }
 
-  /** Where the camera is and how it is held. */
-  private pose(): { direction: Vec3; axes: number[] } {
-    const { latitude, longitude, observer } = this;
-    const flat = Math.cos(latitude);
-    const direction: Vec3 = [flat * Math.cos(longitude), flat * Math.sin(longitude), Math.sin(latitude)];
-    let forward = direction.map((c) => -c) as Vec3;
-    let right: Vec3 = [-Math.sin(longitude), Math.cos(longitude), 0];
+  /** How the camera is held, in the frame of the observer. */
+  private frameOf(observer: Observer): ReturnType<Observer['frame']> {
+    const [x, y, z] = observer.position;
+    const length = Math.hypot(x, y, z);
+    const flat = Math.hypot(x, y);
+    let forward: Vec3 = [-x / length, -y / length, -z / length];
+    let right: Vec3 = [-y / flat, x / flat, 0];
     let up = cross(right, forward);
     // While falling the view turns aside by itself: straight ahead there is soon only blackness.
     const aside = this.falling ? 1.25 * smoothstep(3.5, 0.5, observer.r) : 0;
     [forward, right] = rotate(forward, right, this.yaw + aside);
     [forward, up] = rotate(forward, up, this.pitch);
-    [right, up] = rotate(right, up, ROLL);
-    return { direction, axes: [...right, ...up, ...forward] };
+    [right, up] = rotate(right, up, this.roll);
+    return observer.frame(right, up, forward);
   }
 
   /** Fewer pixels when frames take too long, more when there is time to spare. */
@@ -252,18 +332,32 @@ export class Cinema {
   }
 
   private showFacts(): void {
-    const { observer } = this;
+    const { observer, hole } = this;
     const { r } = observer;
-    const lines: [string, string][] = [
-      ['Distance', `${r.toFixed(r < 10 ? 2 : 1)} rₛ`],
-      ['At Sagittarius A*', `${(r * SGR_A_RADIUS_KM / 1e6).toFixed(r < 1 ? 1 : 0)} million km`],
-    ];
-    if (this.falling) {
-      const speed = localSpeed(observer);
-      lines.push(['Speed', speed === null ? 'inside the horizon' : `${(100 * speed).toFixed(0)} % of light`]);
-      if (r < 1) lines.push(['Time left', `${(SGR_A_SECONDS * timeLeft(observer)).toFixed(0)} s`]);
+    const lines: [string, string][] = [];
+    if (this.telescope !== null) {
+      lines.push(
+        ['Size of the ring', '42 µas'],
+        ['Same size', 'an orange on the Moon'],
+        ['Sharpness', '20 µas'],
+      );
     } else {
-      lines.push(['One hour here is', `${formatHours(timeDilation(r))} far away`]);
+      lines.push(
+        ['Distance', `${r.toFixed(r < 10 ? 2 : 1)} rₛ`],
+        ['At Sagittarius A*', `${((r * SGR_A_RADIUS_KM) / 1e6).toFixed(r < 1 ? 1 : 0)} million km`],
+      );
+      const dilation = observer.timeDilation;
+      if (this.falling) {
+        const { speed } = observer;
+        const place = r < hole.horizon ? 'inside the horizon' : 'dragged along';
+        lines.push(['Speed', speed === null ? place : `${(100 * speed).toFixed(0)} % of light`]);
+        if (r < hole.horizon) {
+          const left = observer.timeUntil(Math.max(END, 1.02 * hole.innerHorizon));
+          lines.push(['Time left', `${(SGR_A_SECONDS * left).toFixed(0)} s`]);
+        }
+      } else if (dilation !== null) {
+        lines.push(['One hour here is', `${formatHours(dilation)} far away`]);
+      }
     }
     this.facts.replaceChildren(
       ...lines.flatMap(([term, value]) => {
@@ -343,14 +437,6 @@ export class Cinema {
       if (this.isOpen && event.key === 'Escape') this.close();
     });
   }
-}
-
-/** Proper time left until r = 0, in r_s / c: at most π/2, whatever one does. */
-function timeLeft({ r, energy }: Observer): number {
-  const steps = 64;
-  let tau = 0;
-  for (let i = 0; i < steps; i++) tau += r / steps / infall({ r: ((i + 0.5) * r) / steps, energy });
-  return tau;
 }
 
 function formatHours(hours: number): string {

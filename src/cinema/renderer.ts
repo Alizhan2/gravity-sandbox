@@ -1,22 +1,23 @@
 import { FULL_SCREEN, createProgram } from '../render/webgl';
 import holeCode from './blackhole.frag?raw';
-import { infall, type Observer } from './observer';
+import type { Observer, Frame } from './observer';
 import { T_MAX, T_MIN, blackBodyTable } from './planck';
 import postCode from './post.frag?raw';
 import skyCode from './skybox.frag?raw';
+import telescopeCode from './telescope.frag?raw';
+import telescopeVertex from './telescope.vert?raw';
 
 export interface CinemaView {
   observer: Observer;
-  /** Unit vector from the hole to the camera; z is the axis of the disc. */
-  direction: readonly [number, number, number];
-  /** Axes of the camera in the frame of the observer: right, up, forward. */
-  axes: readonly number[];
+  frame: Frame;
   /** Time far away from the hole, in r_s / c. */
   time: number;
   disc: boolean;
   /** Doppler effect and redshift. */
   shift: boolean;
   exposure: number;
+  /** Seen by a radio telescope: null = no, otherwise how blurred, from 0 = perfectly sharp to 1. */
+  telescope: number | null;
   /** 0 = black … 1. */
   fade: number;
 }
@@ -26,8 +27,15 @@ export interface CinemaView {
  * suns it is tens of thousands and more, and the whole disc would be the same
  * pale blue; at this one the full range of colours can be seen.
  */
-const PEAK_KELVIN = 4600;
+const PEAK_KELVIN = 4600; // for a hole that does not rotate
 const FOCAL = 1.75;
+/**
+ * Width of a point in the picture of the telescope, in r_s at the distance of
+ * the hole. The Event Horizon Telescope showed the ring of M87*, 42 microarcseconds
+ * wide, with a sharpness of 20; the ring is about as wide as the shadow, 5.2 r_s.
+ */
+const BEAM_WIDTH = (5.2 * 20) / 42;
+const DISH_HEIGHT = 180;
 const BLOOM_LEVELS = 7;
 
 interface Target {
@@ -44,8 +52,9 @@ class Program {
   constructor(
     private readonly gl: WebGL2RenderingContext,
     code: string,
+    vertex = FULL_SCREEN,
   ) {
-    this.program = createProgram(gl, FULL_SCREEN, code);
+    this.program = createProgram(gl, vertex, code);
   }
 
   use(): void {
@@ -67,11 +76,14 @@ export class CinemaRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly hole: Program;
   private readonly post: Program;
+  private readonly telescope: Program;
   private readonly sky: WebGLTexture;
   private readonly noise: WebGLTexture;
   private readonly planck: WebGLTexture;
   private scene: Target | null = null;
   private bloom: Target[] = [];
+  /** The blurred picture of the telescope. */
+  private dish: Target | null = null;
   private frame = 0;
 
   /** Throws if the browser cannot do it. */
@@ -85,6 +97,7 @@ export class CinemaRenderer {
     gl.bindVertexArray(gl.createVertexArray());
     this.hole = new Program(gl, holeCode);
     this.post = new Program(gl, postCode);
+    this.telescope = new Program(gl, telescopeCode, telescopeVertex);
     this.planck = this.createPlanck();
     this.noise = this.createNoise();
     this.sky = this.createSky(window.devicePixelRatio > 1 ? 2048 : 1024);
@@ -101,17 +114,26 @@ export class CinemaRenderer {
     const scene = this.fit(Math.max(8, Math.round(width * scale)), Math.max(8, Math.round(height * scale)));
 
     hole.use();
-    const { observer, direction } = view;
+    const { observer, frame } = view;
+    const { hole: kerr } = observer;
     gl.uniform2f(hole.at('uResolution'), scene.width, scene.height);
-    gl.uniformMatrix3fv(hole.at('uCamera'), false, view.axes);
     gl.uniform1f(hole.at('uFocal'), FOCAL);
-    gl.uniform3f(hole.at('uPosition'), ...(direction.map((d) => d * observer.r) as [number, number, number]));
-    gl.uniform1f(hole.at('uEnergy'), observer.energy);
-    gl.uniform1f(hole.at('uInfall'), infall(observer));
+    gl.uniform3f(hole.at('uPosition'), ...observer.position);
+    const directions = [frame.right, frame.up, frame.forward];
+    gl.uniform4f(hole.at('uVelocity'), ...frame.velocity);
+    gl.uniform3f(hole.at('uFrameTime'), directions[0][0], directions[1][0], directions[2][0]);
+    gl.uniformMatrix3fv(hole.at('uFrameSpace'), false, directions.flatMap((d) => d.slice(1)));
+    gl.uniform1f(hole.at('uSpin'), kerr.a);
+    gl.uniform1f(hole.at('uHorizon'), kerr.horizon);
+    gl.uniform1f(hole.at('uInner'), kerr.isco);
+    // Two turns at the inner edge: long enough for streaks, too short to wind up.
+    gl.uniform1f(hole.at('uLife'), (4 * Math.PI) / kerr.orbitalFrequency(kerr.isco));
+    gl.uniform1f(hole.at('uRadio'), view.telescope === null ? 0 : 1);
     gl.uniform1f(hole.at('uTime'), view.time);
     gl.uniform1f(hole.at('uDisc'), view.disc ? 1 : 0);
     gl.uniform1f(hole.at('uShift'), view.shift ? 1 : 0);
-    gl.uniform1f(hole.at('uPeak'), PEAK_KELVIN);
+    // The closer to the hole the disc reaches, the hotter it gets.
+    gl.uniform1f(hole.at('uPeak'), PEAK_KELVIN * (3 / kerr.isco) ** 0.42);
     gl.uniform1f(hole.at('uFrame'), this.frame);
     gl.uniform2f(hole.at('uPlanckRange'), Math.log(T_MIN), Math.log(T_MAX));
     this.bind(0, gl.TEXTURE_CUBE_MAP, this.sky, hole.at('uSky'));
@@ -119,6 +141,10 @@ export class CinemaRenderer {
     this.bind(2, gl.TEXTURE_2D, this.planck, hole.at('uPlanck'));
     this.draw(scene);
 
+    if (view.telescope !== null) {
+      this.showTelescope(scene, view, view.telescope);
+      return;
+    }
     post.use();
     gl.uniform1i(post.at('uBloom'), 1);
     let source = scene;
@@ -137,13 +163,53 @@ export class CinemaRenderer {
     gl.disable(gl.BLEND);
 
     gl.uniform1i(post.at('uStage'), 2);
-    gl.uniform1f(post.at('uExposure'), view.exposure);
+    gl.uniform1f(post.at('uExposure'), view.exposure * (view.disc ? (kerr.isco / 3) ** 0.6 : 1));
     gl.uniform1f(post.at('uFade'), view.fade);
     gl.uniform1f(post.at('uFrame'), this.frame);
     this.bind(1, gl.TEXTURE_2D, this.bloom[0].texture, post.at('uBloom'));
     this.pass(scene, null);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /** The picture as a radio telescope of limited sharpness records it, in false colours. */
+  private showTelescope(scene: Target, view: CinemaView, blur: number): void {
+    const { gl, telescope } = this;
+    const width = Math.round((DISH_HEIGHT * scene.width) / scene.height);
+    if (this.dish?.width !== width) {
+      if (this.dish) this.release(this.dish);
+      this.dish = this.createTarget(width, DISH_HEIGHT);
+    }
+    // The blur skips pixels of the full picture: it starts from a smaller one.
+    this.post.use();
+    gl.uniform1i(this.post.at('uStage'), 0);
+    gl.uniform1f(this.post.at('uFirst'), 0);
+    let small = scene;
+    for (const target of this.bloom.slice(0, 3)) {
+      this.pass(small, target);
+      small = target;
+    }
+    // Full width at half maximum = 2.355 standard deviations; as a share of the height of the picture.
+    const distance = Math.hypot(...view.observer.position);
+    const spread = ((BEAM_WIDTH / 2.355) * FOCAL) / distance / 2;
+    telescope.use();
+    gl.uniform1i(telescope.at('uStage'), 0);
+    gl.uniform2f(telescope.at('uSpread'), (spread * scene.height) / scene.width, spread);
+    this.bind(0, gl.TEXTURE_2D, small.texture, telescope.at('uImage'));
+    this.bind(1, gl.TEXTURE_2D, this.noise, telescope.at('uDish'));
+    this.draw(this.dish);
+    gl.uniform1i(telescope.at('uStage'), 1);
+    gl.uniform1f(telescope.at('uBlur'), blur);
+    gl.uniform1f(telescope.at('uFade'), view.fade);
+    this.bind(0, gl.TEXTURE_2D, scene.texture, telescope.at('uImage'));
+    this.bind(1, gl.TEXTURE_2D, this.dish.texture, telescope.at('uDish'));
+    this.draw(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  private release({ texture, framebuffer }: Target): void {
+    this.gl.deleteTexture(texture);
+    this.gl.deleteFramebuffer(framebuffer);
   }
 
   private pass(source: Target, target: Target | null): void {
@@ -170,10 +236,7 @@ export class CinemaRenderer {
   /** The HDR picture and its smaller versions for the bloom, in the given size. */
   private fit(width: number, height: number): Target {
     if (this.scene?.width === width && this.scene.height === height) return this.scene;
-    for (const target of this.scene ? [this.scene, ...this.bloom] : []) {
-      this.gl.deleteTexture(target.texture);
-      this.gl.deleteFramebuffer(target.framebuffer);
-    }
+    for (const target of this.scene ? [this.scene, ...this.bloom] : []) this.release(target);
     this.scene = this.createTarget(width, height);
     this.bloom = [];
     for (let level = 1; level <= BLOOM_LEVELS; level++) {

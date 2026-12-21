@@ -6,7 +6,7 @@ Gravity in the browser, two ways: fly around a black hole, and into it, ray-trac
 
 ![A black hole with a glowing disc of gas; the light from the far side of the disc is bent over the top of the hole](docs/black-hole-3d.jpg)
 
-*Rendered by the app. The arch above the shadow is the far side of the disc, whose light is bent around the hole. The left side is brighter because its gas moves towards the camera at up to half the speed of light.*
+*Rendered by the app. The arch above the shadow is the far side of the disc, whose light is bent around the hole. The left side is brighter because its gas moves towards the camera at a good part of the speed of light.*
 
 ![A star cluster is torn apart by a black hole while the light of a galaxy behind it is bent into a ring](docs/black-hole.gif)
 
@@ -14,7 +14,8 @@ Gravity in the browser, two ways: fly around a black hole, and into it, ray-trac
 
 ## Features
 
-- **A black hole in 3D.** Every pixel follows an exact light ray of the Schwarzschild metric, with the Doppler effect, gravitational redshift and black-body colours. Let go, and you fall through the horizon.
+- **A rotating black hole in 3D.** Every pixel follows a light ray of the Kerr metric, with the Doppler effect, gravitational redshift and black-body colours. Change its rotation, or let go and fall through the horizon.
+- **A telescope view** that shows the hole as blurred as the Event Horizon Telescope saw M87*.
 - **Direct summation.** Every pair of bodies attracts, with no tree or mesh approximation.
 - **Two backends.** Double precision in a Web Worker, or single precision in WebGPU compute shaders. If WebGPU is missing or the device is lost, the app falls back to the CPU.
 - **A live energy-error graph.** It shows $|\Delta E/E_0|$ on a logarithmic axis and marks every event that changes the energy for a legitimate reason.
@@ -50,29 +51,41 @@ This view is general relativity, not an N-body simulation. It opens first on mac
 
 ![Three pictures from the fall: at 5, 1.6 and 0.5 Schwarzschild radii](docs/fall.jpg)
 
-*Falling in: at 5 and 1.6 Schwarzschild radii, and inside the horizon at 0.5, looking more and more sideways.*
+*Falling in: at 4 and 1.2 Schwarzschild radii, and inside the horizon at 0.5, looking more and more sideways.*
 
-**Light rays.** For every pixel a fragment shader follows the light backwards from the camera. In units of the Schwarzschild radius, every null geodesic of the metric obeys
-
-```math
-\frac{d^2\mathbf{x}}{d\lambda^2} = -\frac{3}{2}\, h^2 \frac{\mathbf{x}}{r^5}, \qquad h = \left|\mathbf{x} \times \frac{d\mathbf{x}}{d\lambda}\right|
-```
-
-inside the horizon as well as outside. It is integrated with the same leapfrog as the sandbox.
-
-**The camera** is a physical observer, either hovering or in free fall from rest. The direction of every pixel is converted from its own frame, so aberration is included, and nothing is singular at the horizon.
-
-**The disc** ends at the innermost stable orbit, $3 r_s$, and has the temperature profile of a thin disc heated by friction. Its gas moves on circular geodesics. The colour comes from Planck's law and the response of the eye, shifted by
+**Light rays.** For every pixel a fragment shader follows the light backwards from the camera through the spacetime of a rotating black hole. In Kerr–Schild coordinates its metric is flat space plus one term, and nothing is singular at the horizon:
 
 ```math
-g = \frac{\nu_\text{camera}}{\nu_\text{gas}} = \frac{\sqrt{1 - \frac{3 r_s}{2 r}}}{E - \Omega L}
+g_{\mu\nu} = \eta_{\mu\nu} + f\, l_\mu l_\nu, \qquad f = \frac{2 M r^3}{r^4 + a^2 z^2}
 ```
 
-which contains the Doppler effect, gravitational redshift and time dilation at once.
+The geodesics follow from the Hamiltonian $H = \frac{1}{2} g^{\mu\nu} p_\mu p_\nu$ and are integrated with a fourth-order Runge–Kutta method. Whether a ray ends in the hole is not left to the integration: it is decided exactly from its energy, angular momentum and Carter constant, so the edge of the shadow is sharp and correct.
 
-**What is simplified.** The hole does not spin. The clumps in the gas are procedural noise, and the time light takes to arrive is ignored when they are drawn. The disc is much cooler than a real one, because a real one would be a uniform pale blue. The sky is computer-generated, and its colours are shifted only approximately. Bloom and a film-like tone curve are applied at the end, and the fall is shown in slow motion near the hole.
+![The same view without rotation and with the fastest rotation](docs/rotation.jpg)
 
-The tests compare the rays with theory: the angular size of the shadow, the bending of light far from the hole, and the time it takes to fall in.
+*Without rotation, and at 99.8 % of the most that is possible. The disc reaches closer to the hole, the shadow is flattened on the side that turns towards us, and the exposure is adjusted to the brighter gas.*
+
+**The camera** is a physical observer, either hovering or in free fall from rest. The direction of every pixel is converted from its own frame, so aberration is included. The fall ends at the inner horizon of a rotating hole, because the solution behind it is not believed to describe real ones, or in front of the singularity if the hole does not rotate.
+
+**The disc** ends at the innermost stable orbit, which is at $3 r_s$ without rotation and moves inwards with it. It has the temperature profile of a thin disc heated by friction. Its gas moves on circular geodesics. The colour comes from Planck's law and the response of the eye, shifted by
+
+```math
+g = \frac{\nu_\text{camera}}{\nu_\text{gas}} = \frac{1}{u^t \, (E - \Omega L)}
+```
+
+where $u^t$ and $\Omega$ describe the orbit of the gas. It contains the Doppler effect, gravitational redshift and time dilation at once.
+
+**The telescope.** In 2019 the Event Horizon Telescope showed the black hole of M87 as a ring 42 microarcseconds wide, with a sharpness of about 20. The telescope view looks at the hole from a similar angle, 17 degrees off its axis, replaces the disc by thin plasma that is transparent to radio waves, and blurs the picture in the same proportion.
+
+![The view of the telescope: perfectly sharp on the left, as blurred as the real one on the right](docs/telescope.jpg)
+
+*Both pictures are simulated by the app, not observed.*
+
+**What is simplified.** The clumps in the gas are procedural noise, and the time light takes to arrive is ignored when they are drawn. The disc is much cooler than a real one, because a real one would be a uniform pale blue. The sky is computer-generated, and its colours are shifted only approximately. Bloom and a film-like tone curve are applied at the end, and the fall is shown in slow motion near the hole.
+
+In the telescope view the brightness of the plasma simply falls off with distance; it is not a simulation of plasma.
+
+The tests compare the equations with theory: the angular size of the shadow, its two edges for a rotating hole, the innermost stable orbits, the bending of light far from the hole, and the time it takes to fall in. They run the same equations in TypeScript; the shader is checked by eye.
 
 ## Physics of the sandbox
 
@@ -268,6 +281,10 @@ All of them are development tools; nothing is bundled into the page.
 
 ## References
 
+- J. M. Bardeen, W. H. Press, S. A. Teukolsky (1972). *Rotating black holes: locally nonrotating frames, energy extraction, and scalar synchrotron radiation.* Astrophysical Journal 178, 347.
+- B. Carter (1968). *Global structure of the Kerr family of gravitational fields.* Physical Review 174, 1559.
+- The Event Horizon Telescope Collaboration (2019). *First M87 Event Horizon Telescope results. I. The shadow of the supermassive black hole.* Astrophysical Journal Letters 875, L1.
+- R. P. Kerr (1963). *Gravitational field of a spinning mass as an example of algebraically special metrics.* Physical Review Letters 11, 237.
 - S. J. Aarseth, M. Hénon, R. Wielen (1974). *A comparison of numerical methods for the study of star cluster dynamics.* Astronomy & Astrophysics 37, 183.
 - H. C. Plummer (1911). *On the problem of distribution in globular star clusters.* MNRAS 71, 460.
 - B. Paczyński, P. J. Wiita (1980). *Thick accretion disks and supercritical luminosities.* Astronomy & Astrophysics 88, 23.
