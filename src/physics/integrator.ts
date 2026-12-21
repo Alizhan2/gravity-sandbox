@@ -8,10 +8,12 @@ import { computeAccelerations, type ForcePass } from './forces';
  *   x(t + dt)   = x(t)        + v(t + dt/2)  · dt      drift
  *   v(t + dt)   = v(t + dt/2) + a(x(t + dt)) · dt/2    half kick
  *
- * Leapfrog is second-order, time-reversible and symplectic: with a constant dt
- * it exactly conserves a "shadow" Hamiltonian that differs from the true one by
- * O(dt²), so the energy error oscillates within a bound instead of drifting.
- * That is why it is the standard choice for N-body work.
+ * Leapfrog is second-order, time-reversible and symplectic: with a constant,
+ * small enough dt it nearly conserves a "shadow" Hamiltonian that differs from
+ * the true one by O(dt²). Nearly: the shadow Hamiltonian is an asymptotic
+ * series in dt, conserved up to terms that are exponentially small in 1/dt. So
+ * the energy error stays bounded instead of drifting — barring close encounters
+ * that dt does not resolve. That is why it is the standard choice for N-body work.
  *
  * It costs one force evaluation per step, because the closing accelerations of
  * one step are the opening accelerations of the next.

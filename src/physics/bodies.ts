@@ -6,9 +6,10 @@
  *
  *   [ x: capacity | y: capacity | vx | vy | ax | ay | m: capacity ]
  *
- * Keeping everything in a single buffer means the whole state can live in a
- * SharedArrayBuffer and be seen by a worker without copying: pass an existing
- * buffer to the constructor to wrap it instead of allocating a new one.
+ * Keeping everything in a single buffer means the whole state can be moved or
+ * shared in one piece: pass an existing (Shared)ArrayBuffer to the constructor
+ * to wrap it instead of allocating a new one. The renderer does not look at
+ * this store while the physics is writing to it; it gets snapshots (snapshot.ts).
  *
  * Units are dimensionless N-body units (G = 1); only indices [0, n) are live.
  */
@@ -17,6 +18,16 @@
 export const FIELDS_PER_BODY = 7;
 
 const DEFAULT_CAPACITY = 1024;
+
+/** Read access to what drawing needs of the bodies: the store itself, or a snapshot of it. */
+export interface BodyView {
+  readonly n: number;
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  readonly vx: Float64Array;
+  readonly vy: Float64Array;
+  readonly m: Float64Array;
+}
 
 export class Bodies {
   /** Number of live bodies; they occupy indices [0, n). */

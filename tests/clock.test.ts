@@ -1,100 +1,122 @@
 import { describe, expect, it } from 'vitest';
 import { BASE_STEPS_PER_SECOND, StepClock } from '../src/physics/clock';
 
-/** A clock whose timer only moves when a step "costs" time. */
-function fakeClock(stepCostMs = 0): { clock: StepClock; step: () => void } {
-  let now = 0;
-  const clock = new StepClock(() => now);
-  return {
-    clock,
-    step: () => {
-      now += stepCostMs;
-    },
-  };
-}
+/**
+ * Runs a StepClock against a simulated wall clock: every step costs
+ * `stepCostMs`, and the thread sleeps for clock.delay between slices, plus
+ * `lateness()` for a timer that fires late.
+ */
+class Rig {
+  time = 1000;
+  steps = 0;
+  stepCostMs = 0;
+  readonly clock = new StepClock(() => this.time);
 
-/** Runs `seconds` of wall-clock time at a display rate of `hz` and returns the steps taken. */
-function stepsAt(hz: number, seconds: number, speed = 1): number {
-  const { clock, step } = fakeClock();
-  clock.speed = speed;
-  let steps = 0;
-  for (let frame = 0; frame < hz * seconds; frame++) steps += clock.tick(1 / hz, step);
-  return steps;
+  constructor(
+    speed = 1,
+    private readonly lateness: () => number = () => 0,
+  ) {
+    this.clock.setSpeed(speed);
+    this.clock.start();
+  }
+
+  slice(): number {
+    const done = this.clock.run(() => {
+      this.steps++;
+      this.time += this.stepCostMs;
+    });
+    return done;
+  }
+
+  /** Lets `ms` of wall-clock time pass; calls `after` after every slice. */
+  runFor(ms: number, after: () => void = () => {}): void {
+    const end = this.time + ms;
+    while (this.time < end) {
+      this.slice();
+      after();
+      if (this.clock.delay > 0) this.time += this.clock.delay + this.lateness();
+      else if (this.stepCostMs === 0) this.time += 0.01; // a slice is never entirely free
+    }
+  }
 }
 
 describe('StepClock', () => {
-  it('takes 60 steps per second whatever the display rate', () => {
+  it('takes 60 · speed steps per second, however late the timers fire', () => {
     expect(BASE_STEPS_PER_SECOND).toBe(60);
-    for (const hz of [30, 60, 75, 120, 144, 240]) {
-      // The carried fraction may hold back at most one step.
-      const steps = stepsAt(hz, 10);
-      expect(steps).toBeGreaterThanOrEqual(599);
-      expect(steps).toBeLessThanOrEqual(600);
+    for (const speed of [0.125, 1, 16]) {
+      for (const late of [0, 1, 7]) {
+        let k = 0;
+        const rig = new Rig(speed, () => (late * (k++ % 3)) / 2);
+        rig.runFor(10_000);
+        expect(Math.abs(rig.steps - 600 * speed)).toBeLessThanOrEqual(1 + 0.02 * 60 * speed);
+      }
     }
   });
 
-  it('spreads the steps evenly: every other frame at 120 Hz, two per frame at 30 Hz', () => {
-    const fast = fakeClock();
-    const perFrame120 = Array.from({ length: 8 }, () => fast.clock.tick(1 / 120, fast.step));
-    expect(perFrame120.reduce((a, b) => a + b)).toBe(4);
-    expect(Math.max(...perFrame120)).toBe(1);
-
-    const slow = fakeClock();
-    const perFrame30 = Array.from({ length: 8 }, () => slow.clock.tick(1 / 30, slow.step));
-    expect(perFrame30.reduce((a, b) => a + b)).toBe(16);
-    expect(Math.max(...perFrame30)).toBe(2);
+  it('places every state on one straight line in time while the machine keeps up', () => {
+    let k = 0;
+    const rig = new Rig(1, () => (k++ % 5) * 2);
+    rig.stepCostMs = 12; // 72 % busy
+    rig.runFor(5000, () => {
+      expect(rig.clock.rate).toBe(60);
+      // Step number s belongs to 1000 + s · 16.67 ms, whenever it was computed.
+      expect(rig.clock.dueAt).toBeCloseTo(1000 + (rig.steps * 1000) / 60, 6);
+    });
   });
 
-  it('scales the step rate with speed', () => {
-    expect(stepsAt(60, 10, 4)).toBeGreaterThanOrEqual(2399);
-    expect(stepsAt(60, 10, 4)).toBeLessThanOrEqual(2400);
-    expect(stepsAt(120, 10, 0.5)).toBeGreaterThanOrEqual(299);
-    expect(stepsAt(120, 10, 0.5)).toBeLessThanOrEqual(300);
+  it('reports the pace it achieves when steps are too slow, and does not pile up debt', () => {
+    const rig = new Rig();
+    rig.stepCostMs = 40; // 25 steps per second at most
+    rig.runFor(3000);
+    const before = rig.steps;
+    rig.runFor(2000, () => {
+      expect(rig.clock.rate).toBeGreaterThan(24);
+      expect(rig.clock.rate).toBeLessThan(26);
+      // The display runs a constant three steps ahead.
+      expect(((rig.time - rig.clock.dueAt) * rig.clock.rate) / 1000).toBeCloseTo(3, 6);
+      expect(rig.clock.delay).toBe(0); // flat out
+    });
+    expect(rig.steps - before).toBe(50);
+
+    // Fast again: at most the bounded debt is caught up, no burst.
+    rig.stepCostMs = 0;
+    const steps = rig.steps;
+    rig.runFor(1000);
+    expect(rig.steps - steps).toBeLessThanOrEqual(60 + 5);
+    expect(rig.clock.rate).toBe(60);
   });
 
-  it('exposes the fraction of a step still owed', () => {
-    const { clock, step } = fakeClock();
-    clock.tick(1 / 120, step); // half a step
-    expect(clock.lead).toBeCloseTo(0.5, 12);
-    clock.tick(1 / 120, step);
-    expect(clock.lead).toBeCloseTo(0, 12);
+  it('bounds the length of a slice, so that commands are looked at in between', () => {
+    const rig = new Rig(16);
+    rig.stepCostMs = 3;
+    rig.time += 100;
+    expect(rig.slice()).toBe(3); // 8 ms budget
+    rig.stepCostMs = 50;
+    expect(rig.slice()).toBe(1); // one step is the minimum
   });
 
-  it('drops the backlog when steps are too slow, instead of spiralling', () => {
-    // 20 ms per step cannot keep up with 60 steps per second.
-    const { clock, step } = fakeClock(20);
-    clock.speed = 8;
-    const perFrame: number[] = [];
-    for (let frame = 0; frame < 50; frame++) perFrame.push(clock.tick(1 / 60, step));
-    // 8 steps are due every frame; the time budget lets one through and the
-    // rest is forgotten, so the work per frame does not grow.
-    expect(perFrame.every((steps) => steps === 1)).toBe(true);
-    expect(clock.lead).toBeLessThan(1);
+  it('does not catch up after a long gap, nor for the time before start()', () => {
+    const rig = new Rig();
+    rig.time += 60_000;
+    expect(rig.slice()).toBeLessThanOrEqual(6);
+    rig.time += 60_000;
+    rig.clock.start();
+    expect(rig.slice()).toBe(0);
   });
 
-  it('fits as many steps as the time budget allows', () => {
-    const { clock, step } = fakeClock(3); // budget 8 ms → 3 steps of 3 ms
-    clock.speed = 100;
-    expect(clock.tick(1 / 60, step)).toBe(3);
+  it('keeps the time already passed at the old rate when the speed changes', () => {
+    const rig = new Rig(1);
+    rig.time += 10; // 0.6 steps
+    rig.clock.setSpeed(16);
+    expect(rig.clock.delay).toBe(1); // 0.4 steps at 960 per second
+    rig.clock.setSpeed(0.125);
+    expect(rig.clock.delay).toBeGreaterThan(50);
   });
 
-  it('does not catch up after a long gap', () => {
-    const { clock, step } = fakeClock();
-    clock.tick(1 / 60, step);
-    // The tab was hidden for a minute: at most a tenth of a second is honoured.
-    expect(clock.tick(60, step)).toBeLessThanOrEqual(6);
-    expect(clock.tick(1 / 60, step)).toBeLessThanOrEqual(1);
-  });
-
-  it('caps the steps per frame even with a timer that never advances', () => {
-    const { clock, step } = fakeClock(0);
-    clock.speed = 1000;
-    expect(clock.tick(0.1, step)).toBe(240);
-  });
-
-  it('ignores negative elapsed time', () => {
-    const { clock, step } = fakeClock();
-    expect(clock.tick(-5, step)).toBe(0);
-    expect(clock.lead).toBe(0);
+  it('adds up the time spent stepping', () => {
+    const rig = new Rig();
+    rig.stepCostMs = 5;
+    rig.runFor(1000);
+    expect(rig.clock.busyMs).toBeCloseTo(5 * rig.steps, 6);
   });
 });

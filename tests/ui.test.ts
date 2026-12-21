@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wheelZoomFactor } from '../src/ui/cameraControls';
 import { hotkeyAction } from '../src/ui/hotkeys';
+import { StepMeter } from '../src/ui/meters';
 
 describe('wheelZoomFactor', () => {
   it('scrolling up zooms in, down zooms out', () => {
@@ -37,5 +38,16 @@ describe('hotkeyAction', () => {
     expect(hotkeyAction('Digit0')).toBeNull();
     expect(hotkeyAction('KeyQ')).toBeNull();
     expect(hotkeyAction('Enter')).toBeNull();
+  });
+});
+
+describe('StepMeter', () => {
+  it('averages rate and cost over a window, and ignores the gap of a hidden tab', () => {
+    const meter = new StepMeter();
+    for (let k = 0; k <= 60; k++) meter.update(k, 5 * k, (k * 1000) / 60);
+    expect(meter.stepsPerSecond).toBeCloseTo(60, 6);
+    expect(meter.msPerStep).toBeCloseTo(5, 6);
+    meter.update(61, 305, 60_000);
+    expect(meter.stepsPerSecond).toBeCloseTo(60, 6);
   });
 });

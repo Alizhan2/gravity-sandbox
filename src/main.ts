@@ -1,22 +1,16 @@
-import { StepClock } from './physics/clock';
-import { Simulation } from './physics/simulation';
+import { WorkerPhysics, createPhysicsWorker } from './physics/client';
+import { BASE_STEPS_PER_SECOND } from './physics/clock';
 import { BODY_COUNT, PRESETS } from './presets';
 import { Canvas2DRenderer } from './render/canvas2d';
+import { DisplayClock } from './render/displayClock';
 import { Session, STAR_MASS } from './session';
 import { CameraControls } from './ui/cameraControls';
 import type { ControlGroup, ControlSpec } from './ui/controls';
 import { EnergyGraph } from './ui/energyGraph';
-import { FpsMeter, RateMeter } from './ui/fps';
+import { FpsMeter, StepMeter } from './ui/meters';
 import { installHotkeys } from './ui/hotkeys';
 import { Panel } from './ui/panel';
 import { StarPlacer } from './ui/placement';
-
-/**
- * Shortest wall-clock interval between points of the energy-error graph, in
- * milliseconds. Just under two 60 Hz frames (or four 120 Hz ones), so both
- * displays give 30 points per second.
- */
-const ENERGY_SAMPLE_MS = 30;
 
 /** Range of the speed slider, in multiples of the base 60 steps per second. */
 const SPEED = { min: 0.125, max: 16 } as const;
@@ -25,8 +19,7 @@ declare global {
   interface Window {
     /** Development-only handle for poking at the simulation from the console. */
     __sandbox?: {
-      sim: Simulation;
-      clock: StepClock;
+      physics: WorkerPhysics;
       renderer: Canvas2DRenderer;
       session: Session;
       /** Loads the preset with this id; a given seed makes the scene reproducible. */
@@ -42,11 +35,12 @@ function start(): void {
     throw new Error('index.html must contain <canvas id="sim"> and <div id="ui">');
   }
 
-  const sim = new Simulation();
-  const clock = new StepClock();
   const renderer = new Canvas2DRenderer(canvas);
   const energyGraph = new EnergyGraph();
-  const session = new Session(sim, clock, renderer.camera, () => renderer.reset());
+  const physics = new WorkerPhysics(createPhysicsWorker(), {
+    onSample: (sample) => energyGraph.push(sample),
+  });
+  const session = new Session(physics, renderer.camera, () => renderer.reset());
 
   const simulationControls: ControlGroup = {
     title: 'Simulation',
@@ -87,10 +81,8 @@ function start(): void {
         // Ten positions per doubling, so that 1× is one of them.
         positions: 70,
         suffix: '×',
-        get: () => clock.speed,
-        set: (speed) => {
-          clock.speed = speed;
-        },
+        get: () => physics.params.speed,
+        set: (speed) => physics.setParams({ speed }),
       },
     ],
   };
@@ -136,8 +128,8 @@ function start(): void {
         min: 1e-4,
         max: 1e-1,
         scale: 'log',
-        get: () => sim.dt,
-        set: (dt) => sim.setDt(dt),
+        get: () => physics.params.dt,
+        set: (dt) => physics.setParams({ dt }),
       },
       {
         kind: 'slider',
@@ -148,8 +140,8 @@ function start(): void {
         max: 1,
         scale: 'log',
         zeroAtMin: true,
-        get: () => sim.eps,
-        set: (eps) => sim.setEps(eps),
+        get: () => physics.params.eps,
+        set: (eps) => physics.setParams({ eps }),
       },
       {
         kind: 'slider',
@@ -185,8 +177,8 @@ function start(): void {
         id: 'ctl-merge',
         label: 'Merge on contact',
         hint: 'Bodies closer than the merge radius fuse, conserving mass and momentum.',
-        get: () => sim.mergeEnabled,
-        set: (enabled) => sim.setMergeEnabled(enabled),
+        get: () => physics.params.mergeEnabled,
+        set: (mergeEnabled) => physics.setParams({ mergeEnabled }),
       },
       {
         kind: 'slider',
@@ -196,9 +188,9 @@ function start(): void {
         min: 1e-3,
         max: 1,
         scale: 'log',
-        get: () => sim.mergeRadius,
-        set: (radius) => sim.setMergeRadius(radius),
-        visible: () => sim.mergeEnabled,
+        get: () => physics.params.mergeRadius,
+        set: (mergeRadius) => physics.setParams({ mergeRadius }),
+        visible: () => physics.params.mergeEnabled,
       },
       {
         kind: 'toggle',
@@ -247,7 +239,7 @@ function start(): void {
   const placer = new StarPlacer(
     canvas,
     renderer.camera,
-    (x, y, vx, vy, m) => sim.addBody(x, y, vx, vy, m),
+    (x, y, vx, vy, m) => physics.addBody(x, y, vx, vy, m),
     () => session.starMass,
     (event) => cameraControls.claims(event),
   );
@@ -277,8 +269,7 @@ function start(): void {
 
   if (import.meta.env.DEV) {
     window.__sandbox = {
-      sim,
-      clock,
+      physics,
       renderer,
       session,
       loadPreset: (id, seed) => {
@@ -290,53 +281,40 @@ function start(): void {
     };
   }
 
-  let lastFrame = Number.NaN;
-  let energySampledAt = Number.NEGATIVE_INFINITY;
-  let energySampledStep = -1;
+  // requestAnimationFrame does not fire in a hidden tab, and nobody watches:
+  // the physics stops too, and resumes exactly where it was.
+  document.addEventListener('visibilitychange', () => physics.setSuspended(document.hidden));
+  if (document.hidden) physics.setSuspended(true);
 
-  // requestAnimationFrame does not fire in a hidden tab, so the first frame
-  // after coming back would see one huge interval. Restart the frame timer
-  // instead: the simulation resumes exactly where it stopped.
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) lastFrame = Number.NaN;
-  });
+  const displayClock = new DisplayClock();
+  const fpsMeter = new FpsMeter();
+  const stepMeter = new StepMeter();
 
+  // The frame loop only draws: it takes the newest state the worker has
+  // published and never waits for one.
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
 
-    const elapsed = Number.isNaN(lastFrame) ? 0 : (now - lastFrame) / 1000;
-    lastFrame = now;
+    if (session.update()) panel.sync();
+    const { snapshot } = physics;
+    const { info } = snapshot;
 
-    // The clock decides how many fixed steps this frame owes; dt never depends on the frame time.
-    // Empty space has nothing to integrate: time starts with the first star.
-    const steps = session.idle ? 0 : clock.tick(elapsed, () => sim.step());
-    stepRate.add(steps, now);
-
-    // While time stands still the bodies are drawn where they are, not extrapolated.
-    const lead = session.idle ? 0 : clock.lead * sim.dt;
-    renderer.render(sim.bodies, { now, time: sim.time + lead, lead }, placer.preview());
-
-    // One graph point per sampling interval, and only when something happened.
-    const changed = sim.stepCount !== energySampledStep || sim.events !== 0;
-    if (changed && now - energySampledAt >= ENERGY_SAMPLE_MS) {
-      energySampledAt = now;
-      energySampledStep = sim.stepCount;
-      energyGraph.push(sim.takeSample());
-    }
+    const lead = displayClock.lead(info, performance.timeOrigin + now);
+    renderer.render(snapshot, { now, time: info.time + lead, lead }, placer.preview());
 
     fpsMeter.tick(now);
+    stepMeter.update(info.totalSteps, info.totalStepMs, now);
     panel.update(now, {
       fps: fpsMeter.fps,
-      bodies: sim.bodies.n,
-      time: sim.time,
-      stepsPerSecond: stepRate.rate,
-      targetStepsPerSecond: clock.stepsPerSecond,
-      running: !session.idle,
+      bodies: info.n,
+      time: info.time,
+      stepsPerSecond: stepMeter.stepsPerSecond,
+      targetStepsPerSecond: BASE_STEPS_PER_SECOND * info.speed,
+      msPerStep: stepMeter.msPerStep,
+      mode: physics.mode,
+      running: info.rate > 0,
     });
   };
-
-  const fpsMeter = new FpsMeter();
-  const stepRate = new RateMeter();
   requestAnimationFrame(frame);
 }
 

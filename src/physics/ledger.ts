@@ -61,7 +61,7 @@ export function energyError(total: number, reference: number, kinetic: number, p
  *    then divide it by the little energy that is left: two stars that fall
  *    together and merge into one body at rest (E = 0, which no integrator can
  *    get wrong) would read |ΔE/E₀| = 1 forever.
- *  - A new time step is a new integrator. Leapfrog conserves a shadow energy
+ *  - A new time step is a new integrator. Leapfrog nearly conserves a shadow energy
  *    E + dt²·E₂(x, v) + …, so E − E₀ = dt²·(E₂(start) − E₂(now)): a function
  *    of the state, not a debt that grows. Keeping the offset left by the old
  *    step would hide the dt² scaling of the new one behind it.

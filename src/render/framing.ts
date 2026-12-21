@@ -1,4 +1,4 @@
-import type { Bodies } from '../physics/bodies';
+import type { BodyView } from '../physics/bodies';
 
 /** A view that shows the bodies: centre and radius of the circle to fit, in world units. */
 export interface Framing {
@@ -31,7 +31,7 @@ const MIN_FRAMING_RADIUS = 0.5;
  *
  * Returns null when there is nothing to show.
  */
-export function framingOf(bodies: Bodies): Framing | null {
+export function framingOf(bodies: BodyView): Framing | null {
   const all = centreOfMass(bodies, 0, 0, Number.POSITIVE_INFINITY);
   if (!all) return null;
   const core = centreOfMass(bodies, all.x, all.y, percentileRadius(bodies, all.x, all.y)) ?? all;
@@ -39,7 +39,7 @@ export function framingOf(bodies: Bodies): Framing | null {
 }
 
 /** Centre of mass of the bodies within `limit` of the point (px, py); null if they have no mass. */
-function centreOfMass(bodies: Bodies, px: number, py: number, limit: number): { x: number; y: number } | null {
+function centreOfMass(bodies: BodyView, px: number, py: number, limit: number): { x: number; y: number } | null {
   const { n, x, y, m } = bodies;
   let mass = 0;
   let mx = 0;
@@ -54,7 +54,7 @@ function centreOfMass(bodies: Bodies, px: number, py: number, limit: number): { 
 }
 
 /** Distance from (px, py) within which FRAMING_PERCENTILE of the bodies lie. */
-function percentileRadius(bodies: Bodies, px: number, py: number): number {
+function percentileRadius(bodies: BodyView, px: number, py: number): number {
   const { n, x, y } = bodies;
   const distances = new Float64Array(n);
   for (let i = 0; i < n; i++) distances[i] = Math.hypot(x[i] - px, y[i] - py);

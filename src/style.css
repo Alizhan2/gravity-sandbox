@@ -137,6 +137,10 @@ output,
   text-align: right;
 }
 
+.hud dd.mode {
+  color: var(--text-dim);
+}
+
 .hud dd.behind {
   color: var(--warn);
 }
@@ -619,7 +623,7 @@ kbd {
 /* Phones: the panel would cover the stats, so they go below them. */
 @media (max-width: 520px) {
   .panel {
-    --panel-top: calc(max(16px, env(safe-area-inset-top)) + 100px);
+    --panel-top: calc(max(16px, env(safe-area-inset-top)) + 144px);
   }
 }
 

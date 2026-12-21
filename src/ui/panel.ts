@@ -16,6 +16,10 @@ export interface HudStats {
   stepsPerSecond: number;
   /** Steps per second the clock asks for. */
   targetStepsPerSecond: number;
+  /** Wall-clock time one integrator step takes, in milliseconds; 0 if not known yet. */
+  msPerStep: number;
+  /** Where the physics runs and how its results get here. */
+  mode: string;
   /** Whether time is running (not paused, something to move). */
   running: boolean;
 }
@@ -43,6 +47,8 @@ export class Panel {
   private readonly bodiesValue: HTMLElement;
   private readonly timeValue: HTMLElement;
   private readonly stepRateValue: HTMLElement;
+  private readonly stepCostValue: HTMLElement;
+  private readonly modeValue: HTMLElement;
   private readonly controls: Control[] = [];
   private readoutsShownAt = Number.NEGATIVE_INFINITY;
   private bodiesShown = -1;
@@ -58,6 +64,9 @@ export class Panel {
     this.bodiesValue = addStat(hud, 'Bodies', 'stat-bodies');
     this.timeValue = addStat(hud, 'Time', 'stat-time');
     this.stepRateValue = addStat(hud, 'Steps/s', 'stat-steps');
+    this.stepCostValue = addStat(hud, 'ms/step', 'stat-step-ms');
+    this.modeValue = addStat(hud, 'Physics', 'stat-mode');
+    this.modeValue.classList.add('mode');
 
     const sections = document.createElement('div');
     sections.className = 'panel-body';
@@ -104,6 +113,8 @@ export class Panel {
       this.readoutsShownAt = now;
       setText(this.fpsValue, stats.fps > 0 ? stats.fps.toFixed(0) : '–');
       setText(this.timeValue, stats.time.toFixed(2));
+      setText(this.stepCostValue, stats.msPerStep > 0 ? formatMs(stats.msPerStep) : '–');
+      setText(this.modeValue, stats.mode);
 
       // Slower than asked: the machine cannot keep up, and the simulation runs below its nominal speed.
       const behind = stats.running && stats.stepsPerSecond < BEHIND_RATIO * stats.targetStepsPerSecond;
@@ -177,6 +188,11 @@ function addStat(list: HTMLElement, label: string, id: string): HTMLElement {
   value.id = id;
   list.append(term, value);
   return value;
+}
+
+/** Milliseconds with a sensible number of digits: 0.0031, 0.42, 12.3. */
+function formatMs(ms: number): string {
+  return ms >= 10 ? ms.toFixed(1) : ms >= 0.1 ? ms.toFixed(2) : ms.toFixed(4);
 }
 
 function setText(element: HTMLElement, text: string): void {

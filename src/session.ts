@@ -1,5 +1,4 @@
-import type { StepClock } from './physics/clock';
-import type { Simulation } from './physics/simulation';
+import type { Physics } from './physics/client';
 import { BODY_COUNT, INITIAL_PRESET, type Preset } from './presets';
 import type { Camera } from './render/camera';
 import { framingOf } from './render/framing';
@@ -23,44 +22,46 @@ function randomSeed(): number {
  * panel, hotkeys and the frame loop read and change it only through here, so
  * the controls cannot disagree with each other.
  *
- * (dt, ε, merging and the clock speed live in the simulation and the clock
- * themselves; the controls read them from there.)
+ * It holds what was asked for; the physics carries it out a moment later in
+ * its worker. (dt, ε, merging and the speed are parameters of the physics; the
+ * controls read and set them there.)
  */
 export class Session {
-  paused = false;
   /** Mass given to a star placed by hand. */
   starMass: number = STAR_MASS.initial;
   /** Requested number of bodies for the presets that take one. */
   bodyCount: number = BODY_COUNT.initial;
-  /** The scene on screen: the preset that built it and the seed it was dealt from. */
-  preset: Preset = INITIAL_PRESET;
 
+  private currentPreset: Preset = INITIAL_PRESET;
   private seed = 0;
+  private isPaused = false;
+  /** Scene the camera was last set up for. */
+  private shownScene = 0;
 
   /**
-   * @param onSceneLoaded called after a scene replaced the old one, for whoever
-   *   keeps state tied to the old scene (trails, colour scale)
+   * @param onSceneShown called when a new scene is about to be drawn for the
+   *   first time, for whoever keeps state tied to the old one (trails, colour scale)
    */
   constructor(
-    private readonly sim: Simulation,
-    private readonly clock: StepClock,
+    private readonly physics: Physics,
     private readonly camera: Camera,
-    private readonly onSceneLoaded: () => void,
+    private readonly onSceneShown: () => void,
   ) {}
 
-  /** Builds the preset's scene and makes it the simulation: bodies, parameters, clock speed and view. */
+  /** The preset of the current scene. */
+  get preset(): Preset {
+    return this.currentPreset;
+  }
+
+  get paused(): boolean {
+    return this.isPaused;
+  }
+
+  /** Makes the preset's scene the simulation: bodies, parameters, speed and view. */
   loadPreset(preset: Preset, seed: number = randomSeed()): void {
-    const scene = preset.build({ n: this.bodyCount, seed });
-    this.sim.load((bodies) => bodies.copyFrom(scene.bodies), {
-      dt: scene.dt,
-      eps: scene.eps,
-      mergeEnabled: scene.mergeEnabled,
-    });
-    this.clock.speed = scene.speed;
-    this.camera.fit(scene.viewRadius * VIEW_MARGIN);
-    this.preset = preset;
+    this.currentPreset = preset;
     this.seed = seed;
-    this.onSceneLoaded();
+    this.physics.loadPreset(preset.id, this.bodyCount, seed);
   }
 
   /** Starts the current scene over: the same preset, seed and body count, so the same initial conditions. */
@@ -71,27 +72,39 @@ export class Session {
   /** Sets the requested body count; a preset that depends on it is rebuilt from the same seed at the new size. */
   setBodyCount(n: number): void {
     this.bodyCount = n;
-    if (this.preset.usesBodyCount) this.loadPreset(this.preset, this.seed);
+    if (this.preset.usesBodyCount) this.reset();
   }
 
   togglePause(): void {
-    this.paused = !this.paused;
-  }
-
-  /** Whether time is standing still because of the pause, or because there is nothing to move. */
-  get idle(): boolean {
-    return this.paused || this.sim.bodies.n === 0;
+    this.isPaused = !this.isPaused;
+    this.physics.setRunning(!this.isPaused);
   }
 
   /** Advances the paused simulation by exactly one time step. */
   stepOnce(): void {
-    if (this.paused && this.sim.bodies.n > 0) this.sim.step();
+    if (this.isPaused) this.physics.step();
   }
 
   /** Frames the bodies: their centre of mass and the circle that holds most of them. */
   center(): void {
-    const framing = framingOf(this.sim.bodies);
+    const framing = framingOf(this.physics.snapshot);
     if (framing) this.camera.frame(framing.x, framing.y, framing.radius * VIEW_MARGIN);
     else this.camera.fit(EMPTY_VIEW_RADIUS);
+  }
+
+  /**
+   * Call once per frame, before drawing: takes in the newest state. The camera
+   * moves to a new scene in the very frame its bodies appear. Returns whether
+   * the parameters changed, so that the controls have to be re-read.
+   */
+  update(): boolean {
+    const changed = this.physics.receive();
+    const { scene, viewRadius } = this.physics.snapshot.info;
+    if (scene !== this.shownScene) {
+      this.shownScene = scene;
+      this.camera.fit(viewRadius * VIEW_MARGIN);
+      this.onSceneShown();
+    }
+    return changed;
   }
 }

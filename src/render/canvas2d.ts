@@ -1,4 +1,4 @@
-import type { Bodies } from '../physics/bodies';
+import type { BodyView } from '../physics/bodies';
 import { Camera } from './camera';
 import { NEUTRAL_STAR, SPEED_BINS, SPEED_COLORS, cssColor, speedBin, type Rgb } from './palette';
 import { SpeedScale } from './speedScale';
@@ -26,9 +26,10 @@ export interface FrameInfo {
   /** Simulation time being shown, including the extrapolated `lead`. */
   time: number;
   /**
-   * Simulation time elapsed since the last physics step. Bodies are drawn at
-   * x + v·lead so that motion stays smooth when the display rate and the fixed
-   * physics step do not line up. Display only — the state is untouched.
+   * Simulation time between the state given and the moment shown, from the
+   * DisplayClock. Bodies are drawn at x + v·lead so that motion stays smooth
+   * when the display rate and the fixed physics step do not line up. Display
+   * only — the state is untouched.
    */
   lead: number;
 }
@@ -188,7 +189,7 @@ export class Canvas2DRenderer {
   }
 
   /** Draws one frame. */
-  render(bodies: Bodies, frame: FrameInfo, launch: LaunchPreview | null): void {
+  render(bodies: BodyView, frame: FrameInfo, launch: LaunchPreview | null): void {
     if (this.sizeDirty || window.devicePixelRatio !== this.dpr) this.applySize();
     if (Number.isNaN(this.baseZoom)) this.baseZoom = this.camera.zoom;
 
@@ -243,7 +244,7 @@ export class Canvas2DRenderer {
   }
 
   /** Screen position, size, velocity and colour of every body that is on screen. */
-  private project(bodies: Bodies, lead: number): void {
+  private project(bodies: BodyView, lead: number): void {
     const { camera, colorBySpeed, speedScale } = this;
     const { n, x, y, vx, vy, m } = bodies;
     if (this.px.length < n) {

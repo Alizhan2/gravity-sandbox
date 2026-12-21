@@ -1,4 +1,4 @@
-import type { Bodies } from '../physics/bodies';
+import type { BodyView } from '../physics/bodies';
 
 /** Percentiles of |v| that map to the two ends of the colour ramp. */
 const LOW_PERCENTILE = 0.05;
@@ -38,7 +38,7 @@ export class SpeedScale {
   }
 
   /** Follows the percentiles of the current speeds for `seconds` of wall-clock time. */
-  update(bodies: Bodies, seconds: number): void {
+  update(bodies: BodyView, seconds: number): void {
     const { n, vx, vy } = bodies;
     if (n === 0) return;
     if (this.speeds.length < n) this.speeds = new Float64Array(Math.max(n, 2 * this.speeds.length));

@@ -20,6 +20,12 @@
       }
     </style>
     <link rel="stylesheet" href="/src/style.css" />
+    <!--
+      SharedArrayBuffer needs a cross-origin isolated page (COOP + COEP headers).
+      GitHub Pages cannot send headers, so there this service worker adds them,
+      after one automatic reload. Does nothing where the server sends them.
+    -->
+    <script src="/coi-serviceworker.js"></script>
   </head>
   <body>
     <canvas id="sim" aria-label="Gravity simulation. Click to place a star, drag to launch it, scroll to zoom, right-drag to pan."></canvas>
