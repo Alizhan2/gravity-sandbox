@@ -704,3 +704,134 @@ noscript {
   display: grid;
   place-items: center;
 }
+
+/* ---- Benchmark ---- */
+
+.benchmark {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #0f111a;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 50%);
+  color: var(--text-dim);
+  line-height: 18px;
+  pointer-events: auto;
+}
+
+.benchmark::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+/* While it measures it stays out of the picture, and costs the compositor nothing. */
+.benchmark.running {
+  width: min(320px, calc(100vw - 32px));
+  margin-bottom: 16px;
+  padding: 16px;
+}
+
+.benchmark.running::backdrop {
+  background: none;
+}
+
+.benchmark h2 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.benchmark p,
+.benchmark ul {
+  margin: 0 0 12px;
+}
+
+.benchmark ul {
+  padding-left: 16px;
+  color: var(--text-faint);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.benchmark table {
+  width: 100%;
+  margin: 4px 0 12px;
+  border-collapse: collapse;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.benchmark th {
+  padding: 4px 8px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.benchmark td {
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.benchmark :is(th, td):first-child {
+  text-align: left;
+}
+
+.benchmark .holds td:last-child {
+  color: var(--accent);
+}
+
+.benchmark .misses td:last-child {
+  color: var(--warn);
+}
+
+.benchmark progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 0 0 12px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--track);
+  accent-color: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.benchmark progress::-webkit-progress-bar {
+  background: var(--track);
+}
+
+.benchmark progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.benchmark-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.benchmark-buttons .control-button {
+  padding: 0 16px;
+}
+
+.benchmark-buttons .primary {
+  border-color: rgb(157 188 255 / 45%);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.benchmark-buttons :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

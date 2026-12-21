@@ -1,4 +1,5 @@
 import type { Backend } from './backend';
+import { Benchmark, benchmarkPlan, type BenchmarkCase } from './benchmark';
 import { GpuBodies } from './gpu/bodies';
 import { Gpu } from './gpu/device';
 import { GpuPhysics } from './gpu/physics';
@@ -11,6 +12,7 @@ import { Canvas2DRenderer, type LaunchPreview } from './render/canvas2d';
 import { DisplayClock } from './render/displayClock';
 import type { FrameInfo } from './render/view';
 import { Session, STAR_MASS } from './session';
+import { BenchmarkDialog } from './ui/benchmarkDialog';
 import { CameraControls } from './ui/cameraControls';
 import type { ControlGroup, ControlSpec } from './ui/controls';
 import { EnergyGraph } from './ui/energyGraph';
@@ -21,6 +23,10 @@ import { StarPlacer } from './ui/placement';
 
 /** Range of the speed slider, in multiples of the base 60 steps per second. */
 const SPEED = { min: 0.125, max: 16 } as const;
+
+/** The scene of the benchmark, with a fixed seed: the same bodies every time and on every machine. */
+const BENCHMARK_PRESET = 'plummer';
+const BENCHMARK_SEED = 1;
 
 /** A backend together with how it is drawn and measured. */
 interface Engine extends Backend {
@@ -77,6 +83,21 @@ async function createGpuEngine(
     },
     reset: () => renderer.reset(),
   };
+}
+
+/** Browser and major version, as far as it can be told. */
+function browserName(): string {
+  const { userAgent } = navigator;
+  const match = /(Edg|Firefox|Chrome|Version)\/(\d+)/.exec(userAgent.replace(/Chrome(?=.*Edg)/, ''));
+  if (!match) return 'unknown';
+  const names: Record<string, string> = { Edg: 'Edge', Version: 'Safari' };
+  return `${names[match[1]] ?? match[1]} ${match[2]}`;
+}
+
+/** What the browser gives away about the GPU, which is little: "apple metal-3". */
+function gpuName({ device }: Gpu): string {
+  const { vendor, architecture, description } = device.adapterInfo;
+  return description || [vendor, architecture].filter(Boolean).join(' ') || 'unknown';
 }
 
 async function start(): Promise<void> {
@@ -342,8 +363,9 @@ async function start(): Promise<void> {
     ],
   };
 
-  const cameraControlsGroup: ControlGroup = {
-    title: 'Camera',
+  const toolControls: ControlGroup = {
+    title: 'Tools',
+    columns: 2,
     controls: [
       {
         kind: 'button',
@@ -353,14 +375,70 @@ async function start(): Promise<void> {
         label: () => 'Center',
         onClick: () => session.center(),
       },
+      {
+        kind: 'button',
+        id: 'ctl-benchmark',
+        hint: 'Measure how many bodies this machine can simulate at 60 frames per second',
+        label: () => 'Benchmark',
+        onClick: () => benchmarkDialog.open(),
+      },
     ],
   };
 
   const panel = new Panel(
     uiRoot,
-    [simulationControls, presetControls, parameterControls, optionControls, cameraControlsGroup],
+    [simulationControls, presetControls, parameterControls, optionControls, toolControls],
     energyGraph,
   );
+
+  /** GPU scenes the benchmark can run; none on an emulated GPU, which would take minutes and say nothing. */
+  const maxGpuBodies = (): number => (gpu && !gpuProblem && !gpu.gpu.isSoftware ? gpu.bodyCount.max : 0);
+  let endBenchmark = (): void => {};
+  const startBenchmark = (plan: readonly BenchmarkCase[]): Benchmark => {
+    const preset = PRESETS.find(({ id }) => id === BENCHMARK_PRESET);
+    if (!preset) throw new Error(`No preset with id "${BENCHMARK_PRESET}"`);
+    const goBack = session.checkpoint();
+    const previous = { backend: session.backend, trails: renderer.trails, colorBySpeed: renderer.colorBySpeed };
+    // Drawing costs time too, so it is the same for everyone: everything on, as when the page opens.
+    renderer.trails = true;
+    renderer.colorBySpeed = true;
+    endBenchmark = () => {
+      renderer.trails = previous.trails;
+      renderer.colorBySpeed = previous.colorBySpeed;
+      goBack(previous.backend === gpu && gpuProblem ? cpu : undefined);
+      panel.sync();
+    };
+    const engineOf = ({ backend }: BenchmarkCase): Engine => (backend === 'gpu' && gpu ? gpu : cpu);
+    return new Benchmark(plan, {
+      load: (target) => {
+        session.run(engineOf(target), preset, target.n, BENCHMARK_SEED);
+        panel.sync();
+      },
+      isReady: (target) => {
+        const engine = engineOf(target);
+        return shown === engine && engine.physics.settled && engine.physics.snapshot.info.n === target.n;
+      },
+      isAvailable: (backend) => backend === 'cpu' || (gpu !== null && gpuProblem === ''),
+    });
+  };
+  const benchmarkDialog = new BenchmarkDialog(document.body, {
+    begin: () => startBenchmark(benchmarkPlan(maxGpuBodies())),
+    end: () => endBenchmark(),
+    caseCount: () => benchmarkPlan(maxGpuBodies()).length,
+    gpuNote: () => {
+      if (maxGpuBodies() > 0) return '';
+      return `CPU only: ${gpuProblem || 'WebGPU is emulated in software here, so its speed would say nothing'}.`;
+    },
+    conditions: () => {
+      const { width, height } = renderer.deviceSize;
+      return [
+        `Scene: Plummer cluster at 1× speed (${BASE_STEPS_PER_SECOND} steps/s asked for), trails and colours on`,
+        `Browser: ${browserName()}, ${navigator.hardwareConcurrency} logical CPU cores, physics on ${cpu.physics.mode}`,
+        ...(gpu && maxGpuBodies() > 0 ? [`GPU: ${gpuName(gpu.gpu)}`] : []),
+        `Picture: ${width} × ${height} pixels; FPS cannot exceed the refresh rate of the display`,
+      ];
+    },
+  });
 
   const cameraControls = new CameraControls(canvas, renderer.camera);
   const placer = new StarPlacer(
@@ -387,6 +465,7 @@ async function start(): Promise<void> {
         session.loadPreset(preset);
         panel.sync();
       },
+      isBlocked: () => benchmarkDialog.isOpen,
     },
     cameraControls,
   );
@@ -429,7 +508,9 @@ async function start(): Promise<void> {
 
     const lead = shown.displayClock.lead(info, performance.timeOrigin + now);
     // Only pictures that were really drawn count as frames.
-    if (shown.draw({ now, time: info.time + lead, lead }, placer.preview())) fpsMeter.tick(now);
+    const drawn = shown.draw({ now, time: info.time + lead, lead }, placer.preview());
+    if (drawn) fpsMeter.tick(now);
+    benchmarkDialog.frame({ now, drawn, totalSteps: info.totalSteps, totalStepMs: info.totalStepMs });
     stepMeter.update(info.totalSteps, info.totalStepMs, now);
     panel.update(now, {
       fps: fpsMeter.fps,

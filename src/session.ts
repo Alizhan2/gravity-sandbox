@@ -91,6 +91,36 @@ export class Session {
     this.reset();
   }
 
+  /** Runs a particular scene on a particular backend, at normal speed and not paused. */
+  run(backend: Backend, preset: Preset, n: number, seed: number): void {
+    this.bodyCounts.set(backend, n);
+    this.currentPreset = preset;
+    this.seed = seed;
+    if (this.isPaused) this.togglePause();
+    if (backend === this.activeBackend) this.reset();
+    else this.use(backend);
+  }
+
+  /**
+   * Remembers what is being run, and returns a function that goes back to it.
+   * Like a reset it starts the scene over: stars added by hand are gone.
+   * `replacement` is used if the backend has become unavailable in the meantime.
+   */
+  checkpoint(): (replacement?: Backend) => void {
+    const { activeBackend, currentPreset, seed, isPaused } = this;
+    const bodyCounts = [...this.bodyCounts];
+    const params = { ...this.physics.params };
+    return (replacement) => {
+      const backend = replacement ?? activeBackend;
+      this.bodyCounts.clear();
+      for (const [key, n] of bodyCounts) this.bodyCounts.set(key, n);
+      this.run(backend, currentPreset, this.bodyCounts.get(backend) ?? backend.bodyCount.initial, seed);
+      // The preset brings its own parameters; these may have been changed since.
+      if (backend === activeBackend) this.physics.setParams(params);
+      if (isPaused) this.togglePause();
+    };
+  }
+
   /** Stops time while nobody is looking, without touching the pause. */
   setSuspended(suspended: boolean): void {
     this.isSuspended = suspended;

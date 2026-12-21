@@ -12,6 +12,8 @@ export interface HotkeyHandlers {
   center(): void;
   /** Loads the preset at this position in the preset list (0-based). */
   loadPreset(index: number): void;
+  /** Whether something in front of the simulation has the keyboard: all shortcuts are off. */
+  isBlocked(): boolean;
 }
 
 /**
@@ -60,7 +62,7 @@ export function elementOwnsKey(target: EventTarget | null, code: string): boolea
  */
 export function installHotkeys(handlers: HotkeyHandlers, controls: CameraControls): void {
   window.addEventListener('keydown', (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || handlers.isBlocked()) return;
     const action = hotkeyAction(event.code);
     if (!action || elementOwnsKey(event.target, event.code)) return;
     // Space would scroll the page, and a key that is handled must not also act elsewhere.

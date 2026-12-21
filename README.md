@@ -14,6 +14,7 @@ An interactive gravitational N-body simulation in the browser. Launch stars, col
 - **Two backends.** Double precision in a Web Worker, or single precision in WebGPU compute shaders. If WebGPU is missing or the device is lost, the app falls back to the CPU.
 - **A live energy-error graph.** It shows $|\Delta E/E_0|$ on a logarithmic axis and marks every event that changes the energy for a legitimate reason.
 - **Five presets:** Plummer cluster, binary star, solar system, galaxy collision and the figure-eight orbit. There is also an empty scene for your own systems.
+- **A built-in benchmark** that shows how many bodies your machine simulates at 60 frames per second.
 - **Glowing stars** with additive blending, colour by speed (slow red to fast blue) and fading trails.
 - **No runtime dependencies.** Plain TypeScript, Canvas 2D and WebGPU.
 
@@ -166,7 +167,7 @@ Plummer cluster at 1× speed (target 60 steps/s), headless Chromium 158, product
 
 The app is designed for 60 FPS on a MacBook Pro with an M4 Pro, with 2,000 or more bodies on the CPU and 30,000–50,000 on the GPU. **Neither target has been verified on that machine yet.**
 
-To measure on your own machine, open the demo, load the Plummer cluster, set the number of bodies and wait about ten seconds. The corner shows FPS, steps per second and milliseconds per step. When the simulation falls behind, steps per second turn orange and show the target next to the actual rate.
+To measure on your own machine, open the demo and press **Benchmark** in the panel. It runs the same Plummer cluster with 1,000–3,000 bodies on the CPU and 10,000–50,000 on the GPU, for five seconds each after a warm-up of two. The resulting table can be copied as Markdown.
 
 ## Getting started
 
