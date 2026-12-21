@@ -1,1 +1,211 @@
-# gravity-sandbox
+# Gravity Sandbox
+
+An interactive gravitational N-body simulation in the browser. Launch stars, collide galaxies, and watch a live graph of how honest the integrator is.
+
+**[Live demo](https://alizhan2.github.io/gravity-sandbox/)** (on the first visit the page reloads itself once, see [Architecture](#architecture))
+
+![Two disc galaxies passing each other and pulling out tidal tails](docs/galaxy-collision.gif)
+
+*Galaxy collision with 3,000 bodies, computed and drawn with WebGPU. Recorded frame by frame, so the playback speed is not a benchmark.*
+
+## Features
+
+- **Direct summation.** Every pair of bodies attracts, with no tree or mesh approximation.
+- **Two backends.** Double precision in a Web Worker, or single precision in WebGPU compute shaders. If WebGPU is missing or the device is lost, the app falls back to the CPU.
+- **A live energy-error graph.** It shows $|\Delta E/E_0|$ on a logarithmic axis and marks every event that changes the energy for a legitimate reason.
+- **Five presets:** Plummer cluster, binary star, solar system, galaxy collision and the figure-eight orbit. There is also an empty scene for your own systems.
+- **Glowing stars** with additive blending, colour by speed (slow red to fast blue) and fading trails.
+- **No runtime dependencies.** Plain TypeScript, Canvas 2D and WebGPU.
+
+![The interface: figure-eight orbit, control panel and energy-error graph](docs/interface.png)
+
+*The numbers in the corner come from a machine without a GPU.*
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Click | Place a star at rest |
+| Drag | Launch a star; the arrow shows its velocity |
+| Wheel, two-finger scroll or pinch | Zoom about the cursor |
+| Right-drag, or <kbd>Space</kbd> + drag | Pan |
+| <kbd>Space</kbd> | Pause or resume |
+| <kbd>R</kbd> | Reset the scene |
+| <kbd>C</kbd> | Center the view |
+| <kbd>1</kbd>–<kbd>5</kbd> | Load a preset |
+| <kbd>6</kbd> | Empty space |
+
+The panel also has single stepping, the simulation speed, the time step, the softening length, the number of bodies, the mass of new stars, merging and the display options.
+
+## Physics
+
+Units are dimensionless with $G = 1$. Bodies move in a plane but attract each other with the three-dimensional $1/r^2$ law.
+
+### Softened gravity
+
+```math
+\mathbf{a}_i = \sum_{j \ne i} \frac{G m_j \, (\mathbf{r}_j - \mathbf{r}_i)}{\left(r_{ij}^2 + \varepsilon^2\right)^{3/2}}
+```
+
+The softening length $\varepsilon$ removes the singularity at $r = 0$, so a close encounter cannot produce an arbitrarily large kick within one step. The price is that gravity is too weak at separations of the order of $\varepsilon$ and below. The force is the exact gradient of the potential
+
+```math
+U = -\sum_{i \lt j} \frac{G m_i m_j}{\sqrt{r_{ij}^2 + \varepsilon^2}}
+```
+
+so $E = T + U$ is the conserved energy of the softened system, and the one the graph tracks. On the CPU each pair is evaluated once and applied to both bodies (Newton's third law), which conserves momentum to rounding error.
+
+### Leapfrog integrator
+
+Each step has the kick-drift-kick form with a fixed $\Delta t$:
+
+```math
+\begin{aligned}
+\mathbf{v}_{1/2} &= \mathbf{v}_0 + \tfrac{1}{2}\mathbf{a}(\mathbf{x}_0)\,\Delta t \\
+\mathbf{x}_1 &= \mathbf{x}_0 + \mathbf{v}_{1/2}\,\Delta t \\
+\mathbf{v}_1 &= \mathbf{v}_{1/2} + \tfrac{1}{2}\mathbf{a}(\mathbf{x}_1)\,\Delta t
+\end{aligned}
+```
+
+Leapfrog is second-order, time-reversible and symplectic, and needs one force evaluation per step. As long as the step resolves the motion, its energy error oscillates within a bound of order $\Delta t^2$ instead of drifting. An unresolved close encounter breaks this, and the graph shows it.
+
+The number of steps per second does not depend on the display: at 1× speed it is 60 on any monitor. A machine that cannot keep up runs the simulation slower and never takes larger steps.
+
+### What the energy graph measures
+
+The graph shows $|E - E_0| / |E_0|$. Some events change the energy without being integrator error, so they are kept out of the curve and marked on it:
+
+- **Adding a star or changing $\varepsilon$** moves $E_0$ by the energy jump.
+- **Merging or changing $\Delta t$** starts the measurement again.
+
+The label next to the graph shows the precision in use, `CPU f64` or `GPU f32`.
+
+### Merging
+
+With merging on (CPU only, off by default), bodies that come closer than the merge radius become one. Mass, momentum and the centre of mass are conserved. Kinetic energy is not: the collision is perfectly inelastic.
+
+### Presets
+
+Every scene starts with its centre of mass at the origin and zero total momentum.
+
+**Plummer cluster.** Positions and velocities are sampled by the method of Aarseth, Hénon & Wielen (1974). In units of the scale radius:
+
+- the radius inverts the cumulative mass, $r = (X^{-2/3} - 1)^{-1/2}$ with $X$ uniform in $(0, 1)$, and samples with $r \ge 10$ are rejected;
+- the speed is a fraction $q$ of the escape speed $v_e = \sqrt{2} (1 + r^2)^{-1/4}$, drawn by rejection from $g(q) = q^2 (1 - q^2)^{7/2}$;
+- directions are isotropic, and the result is scaled to standard N-body (Hénon) units.
+
+The sphere is then projected onto the plane, and **a projected sphere is not an equilibrium of the planar problem**: the bodies are closer together and a third of the kinetic energy is gone. All velocities are therefore multiplied by one factor, so that the scalar virial theorem holds for the softened force actually used:
+
+```math
+2T = \sum_{i \lt j} \frac{G m_i m_j \, r_{ij}^2}{\left(r_{ij}^2 + \varepsilon^2\right)^{3/2}}
+```
+
+The cluster starts without a global collapse or expansion, but it is not a stationary solution and slowly relaxes.
+
+**Binary star.** Two unequal stars on a circular orbit with $\omega^2 = G(m_1 + m_2)/d^3$.
+
+**Solar system.** A heavy star and eight light planets on circular orbits, with distances compressed to fit one screen.
+
+**Galaxy collision.** Two rotating discs around heavy centres, launched on an off-centre, bound orbit. Both spin in the direction of the encounter, which draws out long tidal tails.
+
+**Figure-eight.** Three equal masses chasing each other along one curve, from Simó's initial conditions with period $T \approx 6.3259$. The orbit exists only for $\varepsilon = 0$.
+
+## Architecture
+
+| Path | Role |
+|---|---|
+| `src/physics/` | Forces, integrator, energy, merging, and the worker that runs them |
+| `src/gpu/` | WebGPU device, compute and render pipelines, WGSL shaders |
+| `src/presets/` | Initial conditions |
+| `src/render/` | Canvas 2D renderer, camera, colours, trails |
+| `src/ui/` | Panel, energy graph, hotkeys, mouse input |
+| `src/session.ts` | The single owner of the user-facing state |
+
+**CPU backend.** The physics runs in a Web Worker in float64. It publishes states through a lock-free triple buffer in a `SharedArrayBuffer`, so the renderer never sees a half-written one. Without shared memory it sends recycled transferable buffers instead.
+
+`SharedArrayBuffer` needs the COOP and COEP headers, which GitHub Pages cannot set. There, [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) adds them, which is why the first visit reloads once.
+
+**GPU backend.** A WGSL compute shader sums all $N^2$ interactions in tiles of 64 bodies. Each workgroup copies a tile into shared memory and all of its invocations read it from there, as in *GPU Gems 3*, chapter 31. Stars are drawn straight from the simulation buffers into HDR textures. Only the energy graph, the colour scale and the framing use a copy that is read back about ten times per second.
+
+![Plummer cluster with 30,000 bodies](docs/plummer-30k-webgpu.png)
+
+*A Plummer cluster of 30,000 bodies on the WebGPU backend, rendered offline.*
+
+## Measurements
+
+Everything below was measured in a Linux container with 4 virtual CPUs and **no GPU**.
+
+### Accuracy
+
+- **Order of the integrator.** On the figure-eight, halving $\Delta t$ reduces the peak energy error by a factor of 4.00, as expected of a second-order scheme.
+- **Reversibility.** 200 bodies integrated 200 steps forward and back return to their starting positions within $2 \times 10^{-15}$.
+- **GPU accelerations** compared with a float64 sum (N = 1,000 and 1,777): median relative error $1.6 \times 10^{-7}$, maximum $1.5 \times 10^{-5}$.
+
+Peak energy error of the two backends:
+
+| Scene | Steps | CPU, float64 | GPU, float32 |
+|---|---|---|---|
+| Binary star | 51,300 | 6 × 10⁻¹³ | 1.6 × 10⁻⁵ |
+| Figure-eight | 60,000 | 6.6 × 10⁻⁷ | 1.8 × 10⁻⁵ |
+| Plummer, N = 1,000 | 1,000 | 6.8 × 10⁻⁵ | 9.8 × 10⁻⁵ |
+| Galaxies, N = 1,000 | 1,500 | 6.2 × 10⁻⁴ | 6.2 × 10⁻⁴ |
+
+In small, precise scenes float32 rounding dominates. In the galaxy collision the time step does, and both backends agree. The GPU energy is sampled about ten times per second, so its peaks between samples are not seen.
+
+### CPU speed
+
+Plummer cluster at 1× speed (target 60 steps/s), headless Chromium 158, production build:
+
+| N | Steps/s | ms/step |
+|---|---|---|
+| 1,000 | 59–60 | 5.1–5.4 |
+| 2,000 | 57–60 | 15 |
+| 3,000 | 24–27 | 35–45 |
+
+### Design targets, not yet measured
+
+The app is designed for 60 FPS on a MacBook Pro with an M4 Pro, with 2,000 or more bodies on the CPU and 30,000–50,000 on the GPU. **Neither target has been verified on that machine yet.**
+
+To measure on your own machine, open the demo, load the Plummer cluster, set the number of bodies and wait about ten seconds. The corner shows FPS, steps per second and milliseconds per step. When the simulation falls behind, steps per second turn orange and show the target next to the actual rate.
+
+## Getting started
+
+Requires Node.js 22.12 or newer.
+
+```bash
+git clone https://github.com/Alizhan2/gravity-sandbox.git
+cd gravity-sandbox
+npm install
+npm run dev
+```
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Development server |
+| `npm test` | Unit tests of the physics, presets and rendering logic |
+| `npm run build` | Type check and production build into `dist/` |
+| `npm run preview` | Serve the production build locally |
+
+Every push to `main` runs the tests and deploys to GitHub Pages ([workflow](.github/workflows/deploy.yml)).
+
+### Dependencies
+
+All of them are development tools; nothing is bundled into the page.
+
+- **vite:** development server and bundling, including the worker and shader files
+- **typescript:** type checking
+- **vitest:** unit tests
+
+`public/coi-serviceworker.js` is a vendored copy of coi-serviceworker 0.1.7 (MIT).
+
+## References
+
+- S. J. Aarseth, M. Hénon, R. Wielen (1974). *A comparison of numerical methods for the study of star cluster dynamics.* Astronomy & Astrophysics 37, 183.
+- H. C. Plummer (1911). *On the problem of distribution in globular star clusters.* MNRAS 71, 460.
+- C. Moore (1993). *Braids in classical dynamics.* Physical Review Letters 70, 3675.
+- A. Chenciner, R. Montgomery (2000). *A remarkable periodic solution of the three-body problem in the case of equal masses.* Annals of Mathematics 152, 881.
+- L. Nyland, M. Harris, J. Prins (2007). *Fast N-body simulation with CUDA.* GPU Gems 3, chapter 31.
+
+## License
+
+[MIT](LICENSE)
