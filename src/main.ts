@@ -1,32 +1,23 @@
-import { Bodies } from './physics/bodies';
-import { leapfrogStep } from './physics/integrator';
+import { StepClock } from './physics/clock';
+import { Simulation } from './physics/simulation';
 import { emptyPreset, type Preset } from './presets';
 import { Canvas2DRenderer } from './render/canvas2d';
-import { FpsMeter } from './ui/fps';
+import type { ControlGroup } from './ui/controls';
+import { FpsMeter, RateMeter } from './ui/fps';
 import { Panel } from './ui/panel';
 import { StarPlacer } from './ui/placement';
 
 /**
- * Fixed physics step, in N-body time units. The step is constant, never the
- * frame time: leapfrog only keeps its energy error bounded with a constant dt,
- * and a fixed step makes a run reproducible regardless of the display rate.
+ * Shortest wall-clock interval between points of the energy-error graph, in
+ * milliseconds. Just under two 60 Hz frames (or four 120 Hz ones), so both
+ * displays give 30 points per second.
  */
-const SIM_DT = 1 / 120;
-
-/** Simulation time units advanced per second of wall-clock time. */
-const TIME_SCALE = 1;
-
-/**
- * Longest wall-clock interval a single frame may account for, in seconds. After
- * a stall (tab in the background, debugger pause) the simulation resumes where
- * it was instead of trying to catch up — which also caps the steps per frame.
- */
-const MAX_FRAME_SECONDS = 0.1;
+const ENERGY_SAMPLE_MS = 30;
 
 declare global {
   interface Window {
     /** Development-only handle for poking at the simulation from the console. */
-    __sandbox?: { bodies: Bodies; renderer: Canvas2DRenderer };
+    __sandbox?: { sim: Simulation; clock: StepClock; renderer: Canvas2DRenderer };
   }
 }
 
@@ -37,42 +28,121 @@ function start(): void {
     throw new Error('index.html must contain <canvas id="sim"> and <div id="ui">');
   }
 
-  const bodies = new Bodies();
+  const sim = new Simulation();
+  const clock = new StepClock();
   const renderer = new Canvas2DRenderer(canvas);
-  const panel = new Panel(uiRoot);
+  let paused = false;
+
+  const physicsControls: ControlGroup = {
+    title: 'Physics',
+    controls: [
+      {
+        kind: 'slider',
+        id: 'ctl-dt',
+        label: 'Time step dt',
+        hint: 'Integrator step. The energy error of leapfrog scales as dt².',
+        min: 1e-4,
+        max: 1e-1,
+        scale: 'log',
+        get: () => sim.dt,
+        set: (dt) => sim.setDt(dt),
+      },
+      {
+        kind: 'slider',
+        id: 'ctl-eps',
+        label: 'Softening ε',
+        hint: 'Plummer softening length: gravity is weakened at separations below ε.',
+        min: 1e-3,
+        max: 1,
+        scale: 'log',
+        get: () => sim.eps,
+        set: (eps) => sim.setEps(eps),
+      },
+      {
+        kind: 'toggle',
+        id: 'ctl-merge',
+        label: 'Merge on contact',
+        hint: 'Bodies closer than the merge radius fuse, conserving mass and momentum.',
+        get: () => sim.mergeEnabled,
+        set: (enabled) => sim.setMergeEnabled(enabled),
+      },
+      {
+        kind: 'slider',
+        id: 'ctl-merge-radius',
+        label: 'Merge radius',
+        hint: 'Separation below which two bodies merge.',
+        min: 1e-3,
+        max: 1,
+        scale: 'log',
+        get: () => sim.mergeRadius,
+        set: (radius) => sim.setMergeRadius(radius),
+        enabled: () => sim.mergeEnabled,
+      },
+      {
+        kind: 'button',
+        id: 'ctl-pause',
+        label: () => (paused ? 'Resume' : 'Pause'),
+        pressed: () => paused,
+        onClick: () => {
+          paused = !paused;
+        },
+      },
+    ],
+  };
+
+  const panel = new Panel(uiRoot, [physicsControls]);
   const fpsMeter = new FpsMeter();
+  const stepRate = new RateMeter();
   const placer = new StarPlacer(canvas, renderer.camera, (x, y, vx, vy, m) => {
-    bodies.add(x, y, vx, vy, m);
+    sim.addBody(x, y, vx, vy, m);
   });
 
   const loadPreset = (preset: Preset): void => {
-    bodies.clear();
-    preset.apply(bodies);
+    sim.load((bodies) => preset.apply(bodies));
+    panel.sync();
   };
   loadPreset(emptyPreset);
 
-  if (import.meta.env.DEV) window.__sandbox = { bodies, renderer };
+  if (import.meta.env.DEV) window.__sandbox = { sim, clock, renderer };
 
-  let lastFrame = performance.now();
-  /** Simulation time owed to the integrator: always in [0, SIM_DT) after stepping. */
-  let pending = 0;
+  let lastFrame = Number.NaN;
+  let energySampledAt = Number.NEGATIVE_INFINITY;
+  let energySampledStep = -1;
+
+  // requestAnimationFrame does not fire in a hidden tab, so the first frame
+  // after coming back would see one huge interval. Restart the frame timer
+  // instead: the simulation resumes exactly where it stopped.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) lastFrame = Number.NaN;
+  });
 
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
 
-    const elapsed = Math.min(Math.max(now - lastFrame, 0) / 1000, MAX_FRAME_SECONDS);
+    const elapsed = Number.isNaN(lastFrame) ? 0 : (now - lastFrame) / 1000;
     lastFrame = now;
 
-    pending += elapsed * TIME_SCALE;
-    while (pending >= SIM_DT) {
-      leapfrogStep(bodies, SIM_DT);
-      pending -= SIM_DT;
+    // The clock decides how many fixed steps this frame owes; dt never depends on the frame time.
+    const steps = paused ? 0 : clock.tick(elapsed, () => sim.step());
+    stepRate.add(steps, now);
+
+    renderer.render(sim.bodies, clock.lead * sim.dt, placer.preview());
+
+    // One graph point per sampling interval, and only when something happened.
+    const changed = sim.stepCount !== energySampledStep || sim.events !== 0;
+    if (changed && now - energySampledAt >= ENERGY_SAMPLE_MS) {
+      energySampledAt = now;
+      energySampledStep = sim.stepCount;
+      panel.energyGraph.push(sim.takeSample());
     }
 
-    renderer.render(bodies, pending, placer.preview());
-
     fpsMeter.tick(now);
-    panel.update(now, fpsMeter.fps, bodies.n);
+    panel.update(now, {
+      fps: fpsMeter.fps,
+      bodies: sim.bodies.n,
+      time: sim.time,
+      stepsPerSecond: stepRate.rate,
+    });
   };
   requestAnimationFrame(frame);
 }

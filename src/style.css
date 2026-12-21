@@ -2,6 +2,7 @@
   --bg: #05060a;
   --text: #c9d2ea;
   --text-dim: #7d88a6;
+  --accent: #7fd4ff;
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
@@ -46,9 +47,6 @@ body {
   column-gap: 10px;
   margin: 0;
   padding: 8px 12px;
-  border: 1px solid rgb(255 255 255 / 8%);
-  border-radius: 8px;
-  background: rgb(10 12 20 / 72%);
   font-variant-numeric: tabular-nums;
 }
 
@@ -62,14 +60,189 @@ body {
   text-align: right;
 }
 
-.hint {
+.hud,
+.controls,
+.energy {
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 8px;
+  background: rgb(10 12 20 / 72%);
+}
+
+/* ---- Controls (top-right) ---- */
+
+.controls {
   position: absolute;
-  bottom: max(14px, env(safe-area-inset-bottom));
-  left: 0;
-  right: 0;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  box-sizing: border-box;
+  width: min(264px, calc(100vw - 24px));
+  padding: 8px 12px 12px;
+  pointer-events: auto;
+}
+
+.controls section {
+  display: grid;
+  gap: 8px;
+}
+
+.controls h2 {
   margin: 0;
   color: var(--text-dim);
+  font: inherit;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.control-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 8px;
+}
+
+.control-slider input {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.control-slider output {
+  grid-row: 1;
+  grid-column: 2;
+  font-variant-numeric: tabular-nums;
+}
+
+.control-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.control-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.control-button {
+  padding: 5px 10px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 6%);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.control-button:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+.control-button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.control :focus-visible,
+.control:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.control.is-disabled {
+  opacity: 0.4;
+}
+
+/* ---- Footer: energy graph (bottom-left) and usage hint ---- */
+
+.footer {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  /* On a narrow screen the hint wraps onto its own line above the graph. */
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  gap: 10px 16px;
+}
+
+.energy {
+  margin: 0;
+  padding: 8px 10px 6px;
+  /* A click on the graph must not drop a star underneath it. */
+  pointer-events: auto;
+}
+
+.energy figcaption,
+.energy-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Two fixed-width rows, so the box does not change size as the numbers change. */
+.energy-footer {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.energy-quantity,
+.energy-footer {
+  color: var(--text-dim);
+}
+
+.energy canvas {
+  display: block;
+  margin: 4px 0 2px;
+}
+
+.energy-footer output {
+  color: var(--text);
+}
+
+.energy-legend {
+  display: flex;
+  gap: 8px;
+  font-size: 10px;
+}
+
+/* A short vertical bar in the marker's colour, like the marker on the graph. */
+.energy-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 9px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  background: var(--marker);
+}
+
+.hint {
+  flex: 1 1 240px;
+  margin: 0 0 2px;
+  color: var(--text-dim);
   text-align: center;
+}
+
+/* The graph takes the bottom-left corner; keep the hint centred on the page
+   when there is room for both side by side. */
+@media (min-width: 1000px) {
+  .hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
+}
+
+/* Phones: the controls would cover the stats, so they go below them. */
+@media (max-width: 520px) {
+  .controls {
+    top: calc(max(12px, env(safe-area-inset-top)) + 100px);
+  }
 }
 
 noscript {

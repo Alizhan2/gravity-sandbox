@@ -29,3 +29,30 @@ export class FpsMeter {
     return this.frameMs > 0 ? 1000 / this.frameMs : 0;
   }
 }
+
+/** Window over which RateMeter averages, in milliseconds. */
+const RATE_WINDOW_MS = 500;
+
+/**
+ * Events per second, averaged over fixed windows: used for the integrator
+ * steps actually taken per wall-clock second, which falls below the nominal
+ * rate when the machine cannot keep up.
+ */
+export class RateMeter {
+  /** Rate over the last complete window; 0 until one has passed. */
+  rate = 0;
+
+  private windowStart = Number.NaN;
+  private count = 0;
+
+  /** Records `count` events that happened by time `now` (milliseconds). */
+  add(count: number, now: number): void {
+    if (Number.isNaN(this.windowStart)) this.windowStart = now;
+    this.count += count;
+    const elapsed = now - this.windowStart;
+    if (elapsed < RATE_WINDOW_MS) return;
+    this.rate = (this.count * 1000) / elapsed;
+    this.count = 0;
+    this.windowStart = now;
+  }
+}

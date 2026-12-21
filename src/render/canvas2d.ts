@@ -16,7 +16,10 @@ export interface LaunchPreview {
 const BACKGROUND = '#05060a';
 const STAR_COLOR = '#e8eeff';
 const ARROW_COLOR = '#ffcf7a';
+/** Radius of a unit-mass star, in CSS pixels. */
 const STAR_RADIUS_PX = 2.5;
+const MIN_STAR_RADIUS_PX = 1;
+const MAX_STAR_RADIUS_PX = 14;
 const GHOST_RADIUS_PX = STAR_RADIUS_PX + 2.5;
 const ARROW_HEAD_PX = 10;
 const LABEL_OFFSET_PX = 16;
@@ -80,10 +83,9 @@ export class Canvas2DRenderer {
 
   private drawStars(bodies: Bodies, lead: number): void {
     const { ctx, camera } = this;
-    const { n, x, y, vx, vy } = bodies;
-    const r = STAR_RADIUS_PX;
-    const maxX = this.cssWidth + r;
-    const maxY = this.cssHeight + r;
+    const { n, x, y, vx, vy, m } = bodies;
+    const maxX = this.cssWidth + MAX_STAR_RADIUS_PX;
+    const maxY = this.cssHeight + MAX_STAR_RADIUS_PX;
 
     // One path, one fill: far cheaper than a fill call per star.
     ctx.fillStyle = STAR_COLOR;
@@ -91,7 +93,9 @@ export class Canvas2DRenderer {
     for (let i = 0; i < n; i++) {
       const sx = camera.worldToScreenX(x[i] + vx[i] * lead);
       const sy = camera.worldToScreenY(y[i] + vy[i] * lead);
-      if (sx < -r || sx > maxX || sy < -r || sy > maxY) continue;
+      if (sx < -MAX_STAR_RADIUS_PX || sx > maxX || sy < -MAX_STAR_RADIUS_PX || sy > maxY) continue;
+      // Radius ∝ m^(1/3), as for spheres of equal density: a merged body visibly grows.
+      const r = Math.min(MAX_STAR_RADIUS_PX, Math.max(MIN_STAR_RADIUS_PX, STAR_RADIUS_PX * Math.cbrt(m[i])));
       ctx.moveTo(sx + r, sy);
       ctx.arc(sx, sy, r, 0, 2 * Math.PI);
     }
