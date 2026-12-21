@@ -9,7 +9,17 @@ import { solarSystem } from './solarSystem';
 export type { Preset, PresetOptions, Scene } from './scene';
 
 /** Range of the body-count setting, used by the presets that take one. */
-export const BODY_COUNT = { min: 100, max: 3000, step: 50, initial: 1000 } as const;
+export interface BodyCountRange {
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly initial: number;
+}
+
+/** One CPU core: the work grows as N², which limits it to a few thousand bodies in real time. */
+export const BODY_COUNT: BodyCountRange = { min: 100, max: 3000, step: 50, initial: 1000 };
+/** The GPU, which computes the forces on thousands of bodies at once. */
+export const GPU_BODY_COUNT: BodyCountRange = { min: 1000, max: 50_000, step: 1000, initial: 30_000 };
 
 /** The scenes offered in the panel, in the order of their buttons. */
 export const PRESETS: readonly Preset[] = [

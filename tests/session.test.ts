@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PRESETS } from '../src/presets';
+import type { Backend } from '../src/backend';
+import { BODY_COUNT, PRESETS } from '../src/presets';
 import { Camera } from '../src/render/camera';
 import { Session } from '../src/session';
 import { PhysicsRig } from './physicsRig';
@@ -10,7 +11,7 @@ function setup() {
   const camera = new Camera();
   camera.setViewport(1000, 800);
   const onShown = vi.fn();
-  const session = new Session(physics, camera, onShown);
+  const session = new Session({ id: 'cpu', physics, bodyCount: BODY_COUNT }, camera, onShown);
   const preset = (id: string) => PRESETS.find((p) => p.id === id)!;
   /** The worker does its work, then a frame begins. */
   const frame = (): boolean => {
@@ -104,5 +105,65 @@ describe('Session', () => {
     camera.zoom = 1;
     session.center();
     expect(camera.zoom).toBeGreaterThan(50);
+  });
+
+  it('switching backends keeps the old picture until the new one has the scene', () => {
+    const { rig, physics, camera, session, preset, onShown, frame } = setup();
+    session.bodyCount = 400;
+    session.loadPreset(preset('plummer'), 7);
+    frame();
+    const other = new PhysicsRig('shared');
+    const cpu = session.backend;
+    const gpu: Backend = { id: 'gpu', physics: other.physics, bodyCount: { min: 500, max: 900, step: 100, initial: 600 } };
+    onShown.mockClear();
+    session.use(gpu);
+    expect(session.backend).toBe(gpu);
+    expect(session.physics).toBe(other.physics);
+    camera.zoom = 1;
+    session.update();
+    expect(session.shown).toBe(cpu);
+    expect(onShown).not.toHaveBeenCalled();
+    other.pass(0);
+    session.update();
+    expect(session.shown).toBe(gpu);
+    expect(onShown).toHaveBeenCalledTimes(1);
+    expect(camera.zoom).toBeGreaterThan(50);
+    // A body count of its own, and the same preset and seed.
+    expect(other.physics.snapshot.n).toBe(600);
+    expect(session.bodyCount).toBe(600);
+
+    // The old one stands still meanwhile.
+    rig.pass(100);
+    physics.receive();
+    const { stepCount } = physics.snapshot.info;
+    rig.pass(1000);
+    physics.receive();
+    expect(physics.snapshot.info.stepCount).toBe(stepCount);
+
+    session.use(cpu);
+    frame();
+    expect(session.shown).toBe(cpu);
+    expect(physics.snapshot.n).toBe(400);
+  });
+
+  it('carries pause and suspension over to the other backend', () => {
+    const { session, preset, frame } = setup();
+    session.loadPreset(preset('binary'), 1);
+    frame();
+    session.togglePause();
+    const other = new PhysicsRig('shared');
+    session.use({ id: 'gpu', physics: other.physics, bodyCount: BODY_COUNT });
+    other.pass(500);
+    other.physics.receive();
+    expect(other.physics.snapshot.info.stepCount).toBe(0);
+    session.togglePause();
+    session.setSuspended(true);
+    other.pass(500);
+    other.physics.receive();
+    expect(other.physics.snapshot.info.stepCount).toBe(0);
+    session.setSuspended(false);
+    other.pass(500);
+    other.physics.receive();
+    expect(other.physics.snapshot.info.stepCount).toBeGreaterThan(100);
   });
 });

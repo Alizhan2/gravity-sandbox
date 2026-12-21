@@ -1,6 +1,6 @@
 import { SimEvent, type EnergySample } from '../physics/simulation';
 
-/** Samples kept: at 30 samples per second, the last 20 seconds. */
+/** Samples kept: at the 30 samples per second of the CPU physics, the last 20 seconds. */
 const CAPACITY = 600;
 
 /** Plot size in CSS pixels. */
@@ -35,7 +35,9 @@ const MARKERS: ReadonlyArray<{ mask: number; color: string; label: string }> = [
  * encounter that the step does not resolve shows up as a jump.
  *
  * Each point is the PEAK error since the previous sample, so nothing is hidden
- * between samples. Events that change the energy for legitimate reasons are
+ * between samples. (In GPU mode the energy is only known at the samples.) What
+ * the numbers were computed with is written next to them: in single precision
+ * the floor of the error is set by roundoff, not by the integrator. Events that change the energy for legitimate reasons are
  * drawn as vertical markers; the simulation keeps their energy jump out of the
  * error, and after a merge, a removal or a new dt the error is measured afresh,
  * so the curve drops at such a marker and builds up again. History is a fixed
@@ -47,6 +49,7 @@ export class EnergyGraph {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly quantity: HTMLElement;
+  private readonly precision: HTMLElement;
   private readonly errorValue: HTMLElement;
   private readonly energyValue: HTMLElement;
   private dpr = 0;
@@ -67,7 +70,10 @@ export class EnergyGraph {
     this.quantity.className = 'energy-quantity';
     this.errorValue = document.createElement('output');
     this.errorValue.id = 'energy-error';
-    caption.append(this.quantity, this.errorValue);
+    this.precision = document.createElement('span');
+    this.precision.id = 'energy-precision';
+    this.precision.className = 'energy-precision';
+    caption.append(this.quantity, this.precision, this.errorValue);
 
     this.canvas = document.createElement('canvas');
     this.canvas.id = 'energy-graph';
@@ -111,8 +117,12 @@ export class EnergyGraph {
     if (on) this.draw();
   }
 
-  /** Appends a sample to the history and redraws. */
-  push(sample: EnergySample): void {
+  /**
+   * Appends a sample to the history and redraws.
+   * @param precision where and with which numbers it was computed, e.g. "CPU f64"
+   */
+  push(sample: EnergySample, precision: string): void {
+    setText(this.precision, precision);
     // A new scene has nothing to do with the old curve.
     if (sample.events & SimEvent.Reset) {
       this.head = 0;

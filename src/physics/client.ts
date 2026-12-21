@@ -8,7 +8,7 @@ import { Snapshot, TripleBufferReader } from './snapshot';
  * of the application knows only this interface, not where the physics runs.
  */
 export interface Physics {
-  /** How the physics is connected, for the readout. */
+  /** Where the physics runs and how it is connected, for the readout. */
   readonly mode: string;
   /** Parameters as last requested, or as the scene brought them along. */
   readonly params: Readonly<PhysicsParams>;
@@ -46,7 +46,7 @@ export function createPhysicsWorker(): Worker {
 
 /** Physics in a Web Worker: this end of protocol.ts. */
 export class WorkerPhysics implements Physics {
-  mode = 'worker · starting';
+  mode = 'CPU · starting';
   readonly params: PhysicsParams = { ...DEFAULT_PARAMS, speed: 1 };
   /** Empty space until the first state arrives. */
   snapshot = new Snapshot(1);
@@ -64,7 +64,7 @@ export class WorkerPhysics implements Physics {
   ) {
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.onMessage(data);
     worker.onerror = () => {
-      this.mode = 'worker · failed';
+      this.mode = 'CPU · failed';
     };
   }
 
@@ -121,11 +121,11 @@ export class WorkerPhysics implements Physics {
   private onMessage(message: FromWorker): void {
     switch (message.kind) {
       case 'shared':
-        this.mode = 'worker · shared';
+        this.mode = 'CPU · shared';
         this.shared = new TripleBufferReader(message.buffer, message.capacity);
         break;
       case 'snapshot':
-        this.mode = 'worker · transfer';
+        this.mode = 'CPU · transfer';
         // Overtaken before it was drawn: straight back with it.
         if (this.delivered) this.recycle(this.delivered);
         this.delivered = new Snapshot(message.capacity, message.buffer).refresh();

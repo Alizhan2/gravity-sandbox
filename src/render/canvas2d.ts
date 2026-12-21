@@ -2,8 +2,9 @@ import type { BodyView } from '../physics/bodies';
 import { Camera } from './camera';
 import { NEUTRAL_STAR, SPEED_BINS, SPEED_COLORS, cssColor, speedBin, type Rgb } from './palette';
 import { SpeedScale } from './speedScale';
-import { FLARE_SCALE, HALO_RATIO, SpriteAtlas, coreRadius, flareAlpha, zoomScale } from './stars';
-import { TrailLayer } from './trails';
+import { FLARE_SCALE, HALO_RATIO, SpriteAtlas, coreRadius, crowdAlpha, flareAlpha } from './stars';
+import { TrailLayer, trailAlpha, trailWidth } from './trails';
+import { ViewTracker, type FrameInfo, type ViewOptions } from './view';
 
 /** Launch arrow shown while a new star is being dragged out (world units). */
 export interface LaunchPreview {
@@ -19,48 +20,11 @@ export interface LaunchPreview {
   mass: number;
 }
 
-/** What the renderer needs to know about the frame, besides the bodies. */
-export interface FrameInfo {
-  /** requestAnimationFrame timestamp, in milliseconds. */
-  now: number;
-  /** Simulation time being shown, including the extrapolated `lead`. */
-  time: number;
-  /**
-   * Simulation time between the state given and the moment shown, from the
-   * DisplayClock. Bodies are drawn at x + v·lead so that motion stays smooth
-   * when the display rate and the fixed physics step do not line up. Display
-   * only — the state is untouched.
-   */
-  lead: number;
-}
-
 /** Background of the sky; the page behind the canvas has the same colour. */
 export const BACKGROUND: Rgb = [5, 6, 10];
 const BACKGROUND_CSS = cssColor(BACKGROUND);
 /** Atlas row of the neutral star colour, after the speed colours. */
 const NEUTRAL_ROW = SPEED_BINS;
-
-/** A frame that shows more simulation time than this (a stall, a scene change) draws no trail segment. */
-const MAX_TRAIL_SPAN = 0.5;
-/** Longest wall-clock interval one frame may account for, in seconds (a hidden tab, a stall). */
-const MAX_FRAME_SECONDS = 0.1;
-/**
- * Opacity of a trail where it was just drawn: alpha = 1.2 · N^(−1/5), within
- * these limits. Trails add up where they cross, so a crowd of a thousand needs
- * fainter ones than three bodies alone on a dark sky.
- */
-const MIN_TRAIL_ALPHA = 0.3;
-const MAX_TRAIL_ALPHA = 0.85;
-/** Width of a trail in CSS pixels; scenes of at most FEW_BODIES get bolder ones. */
-const TRAIL_WIDTH_PX = 1.25;
-const FEW_TRAIL_WIDTH_PX = 1.75;
-const FEW_BODIES = 20;
-/**
- * Opacity of the star sprites: 1 up to CROWD_START bodies, then (N/CROWD_START)^(−1/10).
- * Halos add up, and without this a 3000-star cluster core burns out to white.
- */
-const CROWD_START = 150;
-const CROWD_EXPONENT = -0.1;
 
 // Launch arrow.
 const ARROW_COLOR = 'rgb(236 241 255 / 0.85)';
@@ -85,8 +49,11 @@ const LABEL_HEIGHT = 18;
  * Per frame, nothing is allocated and no gradient is built: positions go into
  * reused typed arrays, every star is one drawImage from a sprite atlas made
  * once at start-up, and the colours are precomputed strings.
+ *
+ * While the scene is drawn by the GPU instead, this canvas lies on top of it as
+ * a transparent overlay for the launch arrow, see renderOverlay().
  */
-export class Canvas2DRenderer {
+export class Canvas2DRenderer implements ViewOptions {
   readonly camera = new Camera();
   /** Stars are coloured by their speed instead of all being warm white. */
   colorBySpeed = true;
@@ -108,13 +75,9 @@ export class Canvas2DRenderer {
   private pixelHeight = 1;
   private sizeDirty = true;
 
-  // Previous frame, to tell how much simulation and wall-clock time a frame covers.
-  private lastTime = Number.NaN;
-  private lastNow = Number.NaN;
-  /** Camera state the trails were drawn under: they are meaningless after it changes. */
-  private view = { cx: Number.NaN, cy: Number.NaN, zoom: Number.NaN, width: 0, height: 0 };
-  /** Zoom the scene was framed at: star sizes respond to zoom relative to it. */
-  private baseZoom = Number.NaN;
+  private readonly view = new ViewTracker(this.camera);
+  /** Something is painted on the overlay that has to be wiped. */
+  private overlayUsed = true;
 
   // Screen-space scratch for the visible bodies, reused every frame.
   private visible = 0;
@@ -138,8 +101,7 @@ export class Canvas2DRenderer {
   private labelWidth = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    // The canvas is never transparent, so let the browser skip blending it.
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available in this browser');
     this.ctx = ctx;
 
@@ -177,33 +139,40 @@ export class Canvas2DRenderer {
     const layer = new TrailLayer(BACKGROUND);
     layer.resize(this.pixelWidth, this.pixelHeight, this.cssWidth, this.cssHeight);
     this.trailLayer = layer;
-    this.lastTime = Number.NaN;
+    this.view.breakTrails();
   }
 
   /** A new scene replaces the old one: forget its trails and colour scale; its framing sets the size scale. */
   reset(): void {
     this.trailLayer?.clear();
     this.speedScale.reset();
-    this.lastTime = Number.NaN;
-    this.baseZoom = this.camera.zoom;
+    this.view.newScene();
+  }
+
+  /** Size of the canvas in device pixels, for a canvas that has to match it. */
+  get deviceSize(): { width: number; height: number } {
+    if (this.sizeDirty || window.devicePixelRatio !== this.dpr) this.applySize();
+    return { width: this.pixelWidth, height: this.pixelHeight };
+  }
+
+  /** Draws only the launch arrow, on a transparent canvas: the scene is on the canvas below. */
+  renderOverlay(launch: LaunchPreview | null): void {
+    if (this.sizeDirty || window.devicePixelRatio !== this.dpr) this.applySize();
+    if (this.overlayUsed) this.ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
+    this.overlayUsed = launch !== null;
+    if (launch) this.drawLaunch(launch);
   }
 
   /** Draws one frame. */
   render(bodies: BodyView, frame: FrameInfo, launch: LaunchPreview | null): void {
     if (this.sizeDirty || window.devicePixelRatio !== this.dpr) this.applySize();
-    if (Number.isNaN(this.baseZoom)) this.baseZoom = this.camera.zoom;
-
-    const elapsed = (frame.now - this.lastNow) / 1000;
-    const wall = elapsed > 0 ? Math.min(elapsed, MAX_FRAME_SECONDS) : 0;
-    const span = frame.time - this.lastTime;
-    this.lastNow = frame.now;
-    this.lastTime = frame.time;
+    this.overlayUsed = true;
+    const { wall, span, moved } = this.view.begin(frame);
 
     if (this.colorBySpeed) this.speedScale.update(bodies, wall);
     this.project(bodies, frame.lead);
 
     const { ctx } = this;
-    const moved = this.cameraMoved();
     const layer = this.trailLayer;
     if (layer) {
       if (moved) {
@@ -211,7 +180,7 @@ export class Canvas2DRenderer {
       } else {
         // Trails keep fading while time stands still: a paused scene is left with its stars only.
         if (wall > 0) layer.fade(wall);
-        if (span > 0 && span < MAX_TRAIL_SPAN) this.drawTrailSegments(layer.ctx, span);
+        if (span > 0) this.drawTrailSegments(layer.ctx, span);
       }
       // The layer is the background: it covers every pixel.
       ctx.drawImage(layer.canvas, 0, 0, this.cssWidth, this.cssHeight);
@@ -222,25 +191,6 @@ export class Canvas2DRenderer {
 
     this.drawStars();
     if (launch) this.drawLaunch(launch);
-  }
-
-  /** True once after the view has changed (pan, zoom, resize): trails drawn before it no longer line up. */
-  private cameraMoved(): boolean {
-    const { camera, view } = this;
-    const moved =
-      camera.cx !== view.cx ||
-      camera.cy !== view.cy ||
-      camera.zoom !== view.zoom ||
-      camera.width !== view.width ||
-      camera.height !== view.height;
-    if (moved) {
-      view.cx = camera.cx;
-      view.cy = camera.cy;
-      view.zoom = camera.zoom;
-      view.width = camera.width;
-      view.height = camera.height;
-    }
-    return moved;
   }
 
   /** Screen position, size, velocity and colour of every body that is on screen. */
@@ -258,7 +208,7 @@ export class Canvas2DRenderer {
       this.flare = new Float64Array(size);
     }
     this.bodyCount = n;
-    const sizeScale = HALO_RATIO * zoomScale(camera.zoom, this.baseZoom);
+    const sizeScale = HALO_RATIO * this.view.sizeScale;
     const { cssWidth, cssHeight } = this;
 
     let k = 0;
@@ -297,7 +247,7 @@ export class Canvas2DRenderer {
       ctx.globalAlpha = flare[k];
       atlas.draw(ctx, row[k], px[k], py[k], FLARE_SCALE * pr[k], dpr);
     }
-    ctx.globalAlpha = Math.min(1, (this.bodyCount / CROWD_START) ** CROWD_EXPONENT);
+    ctx.globalAlpha = crowdAlpha(this.bodyCount);
     for (let k = 0; k < visible; k++) atlas.draw(ctx, row[k], px[k], py[k], pr[k], dpr);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -317,9 +267,9 @@ export class Canvas2DRenderer {
   private drawTrailSegments(ctx: CanvasRenderingContext2D, span: number): void {
     const { visible, px, py, pvx, pvy, row } = this;
     const n = this.bodyCount;
-    ctx.lineWidth = n <= FEW_BODIES ? FEW_TRAIL_WIDTH_PX : TRAIL_WIDTH_PX;
+    ctx.lineWidth = trailWidth(n);
     ctx.lineCap = 'butt';
-    ctx.globalAlpha = Math.min(MAX_TRAIL_ALPHA, Math.max(MIN_TRAIL_ALPHA, 1.2 * n ** -0.2));
+    ctx.globalAlpha = trailAlpha(n);
     ctx.globalCompositeOperation = 'lighter';
     const first = this.colorBySpeed ? 0 : NEUTRAL_ROW;
     const last = this.colorBySpeed ? SPEED_BINS - 1 : NEUTRAL_ROW;
@@ -344,7 +294,7 @@ export class Canvas2DRenderer {
     const { ctx, camera } = this;
     const x0 = camera.worldToScreenX(launch.x);
     const y0 = camera.worldToScreenY(launch.y);
-    const core = coreRadius(launch.mass) * zoomScale(camera.zoom, this.baseZoom);
+    const core = coreRadius(launch.mass) * this.view.sizeScale;
     const ring = Math.max(MIN_RING_PX, RING_CORES * core);
 
     // The star itself, as it will look, inside a thin ring.

@@ -38,6 +38,28 @@ import { cssColor, type Rgb } from './palette';
 export const FADE_SECONDS = 0.9;
 
 /**
+ * Opacity of a trail where it was just drawn: alpha = 1.2 · N^(−1/5), within
+ * these limits. Trails add up where they cross, so a crowd of a thousand needs
+ * fainter ones than three bodies alone on a dark sky.
+ */
+const MIN_TRAIL_ALPHA = 0.3;
+const MAX_TRAIL_ALPHA = 0.85;
+/** Width of a trail in CSS pixels; scenes of at most FEW_BODIES get bolder ones. */
+const TRAIL_WIDTH_PX = 1.25;
+const FEW_TRAIL_WIDTH_PX = 1.75;
+const FEW_BODIES = 20;
+
+/** Opacity of a fresh trail in a scene of n bodies. */
+export function trailAlpha(n: number): number {
+  return Math.min(MAX_TRAIL_ALPHA, Math.max(MIN_TRAIL_ALPHA, 1.2 * n ** -0.2));
+}
+
+/** Width of the trails in a scene of n bodies, in CSS pixels. */
+export function trailWidth(n: number): number {
+  return n <= FEW_BODIES ? FEW_TRAIL_WIDTH_PX : TRAIL_WIDTH_PX;
+}
+
+/**
  * Smallest exponential fade applied in one go. The 8-bit stuck band is 0.5/a
  * levels wide, so batching small fades into steps of 5 % keeps it at ten
  * levels, which the subtraction below clears in about half a second.

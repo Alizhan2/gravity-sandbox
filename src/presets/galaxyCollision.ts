@@ -22,6 +22,8 @@ export const DISC_RADIUS = 1;
  * centre; ε = 0.08 caps the speed of such a plunge so that DT still resolves
  * it. Measured for 1000 bodies over 78 time units (three passages), the
  * largest |ΔE/E₀| was 1.1e-3; with ε = 0.05 and the same step it reached 0.1.
+ * It is set by the two central masses, which do not depend on n, so unlike the
+ * cluster's it stays the same however many particles sample the discs.
  */
 const EPS = 0.08;
 /** About 85 steps per orbit at the inner edge of a disc, 600 at the outer edge. */

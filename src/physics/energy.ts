@@ -79,6 +79,18 @@ export function virial(bodies: Bodies, eps: number): number {
 }
 
 /**
+ * The same virial from accelerations that are already known (ax, ay of the
+ * current positions, whoever computed them): W = −Σ_i m_i r_i · a_i, one O(n)
+ * sweep. The origin does not matter, because the forces add up to zero.
+ */
+export function virialFromAccelerations(bodies: Bodies): number {
+  const { n, x, y, ax, ay, m } = bodies;
+  let w = 0;
+  for (let i = 0; i < n; i++) w -= m[i] * (x[i] * ax[i] + y[i] * ay[i]);
+  return w;
+}
+
+/**
  * Virial ratio Q = 2T / W. A system that neither collapses nor expands as a
  * whole has Q = 1 (scalar virial theorem, d²I/dt² = 0); Q < 1 falls inwards,
  * Q > 1 spreads out. NaN when the bodies do not attract each other (W = 0).

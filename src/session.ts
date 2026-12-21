@@ -1,5 +1,6 @@
+import type { Backend } from './backend';
 import type { Physics } from './physics/client';
-import { BODY_COUNT, INITIAL_PRESET, type Preset } from './presets';
+import { INITIAL_PRESET, type Preset } from './presets';
 import type { Camera } from './render/camera';
 import { framingOf } from './render/framing';
 
@@ -17,24 +18,27 @@ function randomSeed(): number {
 }
 
 /**
- * What the user is doing with the simulation: which scene is loaded, whether
- * time runs, how heavy a new star is. The single place that owns this state;
+ * What the user is doing with the simulation: what it runs on, which scene is
+ * loaded, whether time runs, how heavy a new star is. The single place that owns this state;
  * panel, hotkeys and the frame loop read and change it only through here, so
  * the controls cannot disagree with each other.
  *
  * It holds what was asked for; the physics carries it out a moment later in
- * its worker. (dt, ε, merging and the speed are parameters of the physics; the
+ * its worker or on the GPU. (dt, ε, merging and the speed are parameters of the physics; the
  * controls read and set them there.)
  */
 export class Session {
   /** Mass given to a star placed by hand. */
   starMass: number = STAR_MASS.initial;
-  /** Requested number of bodies for the presets that take one. */
-  bodyCount: number = BODY_COUNT.initial;
+  /** Requested number of bodies for the presets that take one; every backend has its own. */
+  private readonly bodyCounts = new Map<Backend, number>();
 
   private currentPreset: Preset = INITIAL_PRESET;
   private seed = 0;
   private isPaused = false;
+  private isSuspended = false;
+  /** The backend whose picture is on screen: after a switch still the old one, until the new one has the scene. */
+  private shownBackend: Backend;
   /** Scene the camera was last set up for. */
   private shownScene = 0;
 
@@ -43,10 +47,55 @@ export class Session {
    *   first time, for whoever keeps state tied to the old one (trails, colour scale)
    */
   constructor(
-    private readonly physics: Physics,
+    private activeBackend: Backend,
     private readonly camera: Camera,
     private readonly onSceneShown: () => void,
-  ) {}
+  ) {
+    this.shownBackend = activeBackend;
+  }
+
+  /** The backend in use: commands go here. */
+  get backend(): Backend {
+    return this.activeBackend;
+  }
+
+  /** The backend to draw. */
+  get shown(): Backend {
+    return this.shownBackend;
+  }
+
+  get physics(): Physics {
+    return this.activeBackend.physics;
+  }
+
+  get bodyCount(): number {
+    const { activeBackend: backend } = this;
+    return this.bodyCounts.get(backend) ?? backend.bodyCount.initial;
+  }
+
+  set bodyCount(n: number) {
+    this.bodyCounts.set(this.activeBackend, n);
+  }
+
+  /**
+   * Carries on with another backend. The state is not handed over: the current
+   * scene starts anew there, from the same seed, at a size that suits it. The
+   * old backend stands still, and stays on screen until the new scene is ready.
+   */
+  use(backend: Backend): void {
+    if (backend === this.activeBackend) return;
+    this.physics.setSuspended(true);
+    this.activeBackend = backend;
+    this.physics.setSuspended(this.isSuspended);
+    this.physics.setRunning(!this.isPaused);
+    this.reset();
+  }
+
+  /** Stops time while nobody is looking, without touching the pause. */
+  setSuspended(suspended: boolean): void {
+    this.isSuspended = suspended;
+    this.physics.setSuspended(suspended);
+  }
 
   /** The preset of the current scene. */
   get preset(): Preset {
@@ -99,7 +148,12 @@ export class Session {
    */
   update(): boolean {
     const changed = this.physics.receive();
-    const { scene, viewRadius } = this.physics.snapshot.info;
+    if (this.shownBackend !== this.activeBackend && this.physics.settled) {
+      this.shownBackend = this.activeBackend;
+      // Scene numbers of different backends have nothing to do with each other.
+      this.shownScene = -1;
+    }
+    const { scene, viewRadius } = this.shownBackend.physics.snapshot.info;
     if (scene !== this.shownScene) {
       this.shownScene = scene;
       this.camera.fit(viewRadius * VIEW_MARGIN);

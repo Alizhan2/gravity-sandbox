@@ -1,8 +1,15 @@
-import { WorkerPhysics, createPhysicsWorker } from './physics/client';
+import type { Backend } from './backend';
+import { GpuBodies } from './gpu/bodies';
+import { Gpu } from './gpu/device';
+import { GpuPhysics } from './gpu/physics';
+import { GpuRenderer } from './gpu/renderer';
+import { WorkerPhysics, createPhysicsWorker, type Physics } from './physics/client';
 import { BASE_STEPS_PER_SECOND } from './physics/clock';
-import { BODY_COUNT, PRESETS } from './presets';
-import { Canvas2DRenderer } from './render/canvas2d';
+import type { EnergySample } from './physics/simulation';
+import { BODY_COUNT, GPU_BODY_COUNT, PRESETS } from './presets';
+import { Canvas2DRenderer, type LaunchPreview } from './render/canvas2d';
 import { DisplayClock } from './render/displayClock';
+import type { FrameInfo } from './render/view';
 import { Session, STAR_MASS } from './session';
 import { CameraControls } from './ui/cameraControls';
 import type { ControlGroup, ControlSpec } from './ui/controls';
@@ -15,12 +22,29 @@ import { StarPlacer } from './ui/placement';
 /** Range of the speed slider, in multiples of the base 60 steps per second. */
 const SPEED = { min: 0.125, max: 16 } as const;
 
+/** A backend together with how it is drawn and measured. */
+interface Engine extends Backend {
+  /** What the energy is computed with, for the graph. */
+  readonly precision: string;
+  /** Draws a frame. False if it had to be skipped. */
+  draw(frame: FrameInfo, launch: LaunchPreview | null): boolean;
+  readonly displayClock: DisplayClock;
+  readonly stepMeter: StepMeter;
+}
+
+interface GpuEngine extends Engine {
+  readonly id: 'gpu';
+  readonly gpu: Gpu;
+  reset(): void;
+}
+
 declare global {
   interface Window {
     /** Development-only handle for poking at the simulation from the console. */
     __sandbox?: {
-      physics: WorkerPhysics;
+      readonly physics: Physics;
       renderer: Canvas2DRenderer;
+      gpu: Gpu | null;
       session: Session;
       /** Loads the preset with this id; a given seed makes the scene reproducible. */
       loadPreset: (id: string, seed?: number) => void;
@@ -28,24 +52,120 @@ declare global {
   }
 }
 
-function start(): void {
+/** Physics and renderer on the GPU. Rejects with the reason if this browser or machine cannot do it. */
+async function createGpuEngine(
+  canvas: HTMLCanvasElement,
+  overlay: Canvas2DRenderer,
+  onSample: (sample: EnergySample) => void,
+): Promise<GpuEngine> {
+  const gpu = await Gpu.request();
+  const [physics, renderer] = await Promise.all([
+    GpuPhysics.create(gpu, { onSample }),
+    GpuRenderer.create(gpu, canvas, overlay),
+  ]);
+  return {
+    id: 'gpu',
+    gpu,
+    physics,
+    bodyCount: { ...GPU_BODY_COUNT, max: Math.min(GPU_BODY_COUNT.max, GpuBodies.maxBodies(gpu.device)) },
+    precision: 'GPU f32',
+    displayClock: new DisplayClock(),
+    stepMeter: new StepMeter(),
+    draw: (frame, launch) => {
+      overlay.renderOverlay(launch);
+      return renderer.render(physics, frame, overlay.deviceSize);
+    },
+    reset: () => renderer.reset(),
+  };
+}
+
+async function start(): Promise<void> {
   const canvas = document.getElementById('sim');
+  const gpuCanvas = document.getElementById('gpu');
   const uiRoot = document.getElementById('ui');
-  if (!(canvas instanceof HTMLCanvasElement) || !uiRoot) {
-    throw new Error('index.html must contain <canvas id="sim"> and <div id="ui">');
+  if (!(canvas instanceof HTMLCanvasElement) || !(gpuCanvas instanceof HTMLCanvasElement) || !uiRoot) {
+    throw new Error('index.html must contain <canvas id="sim">, <canvas id="gpu"> and <div id="ui">');
   }
 
   const renderer = new Canvas2DRenderer(canvas);
   const energyGraph = new EnergyGraph();
-  const physics = new WorkerPhysics(createPhysicsWorker(), {
-    onSample: (sample) => energyGraph.push(sample),
+  // A late sample of the backend that was just switched off is of no interest.
+  const showSample = (engine: Engine | null, sample: EnergySample): void => {
+    if (engine && session.backend === engine) energyGraph.push(sample, engine.precision);
+  };
+
+  const physics = new WorkerPhysics(createPhysicsWorker(), { onSample: (sample) => showSample(cpu, sample) });
+  const cpu: Engine = {
+    id: 'cpu',
+    physics,
+    bodyCount: BODY_COUNT,
+    precision: 'CPU f64',
+    displayClock: new DisplayClock(),
+    stepMeter: new StepMeter(),
+    draw: (frame, launch) => {
+      renderer.render(physics.snapshot, frame, launch);
+      return true;
+    },
+  };
+
+  /** Why the GPU cannot be used; empty if it can. */
+  let gpuProblem = '';
+  const gpu = await createGpuEngine(gpuCanvas, renderer, (sample) => showSample(gpu, sample)).catch((error: unknown) => {
+    gpuProblem = error instanceof Error ? error.message : String(error);
+    return null;
   });
-  const session = new Session(physics, renderer.camera, () => renderer.reset());
+  if (gpu) {
+    gpu.gpu.onFailure = (reason) => {
+      gpuProblem = reason;
+      session.use(cpu);
+      panel.sync();
+    };
+    if (gpu.gpu.failure) gpuProblem = gpu.gpu.failure;
+  }
+  // A software adapter works, but is slower than the CPU physics: only on request.
+  const initial = gpu && !gpuProblem && !gpu.gpu.isSoftware ? gpu : cpu;
+  let shown: Engine = initial;
+
+  const session = new Session(initial, renderer.camera, () => {
+    shown = gpu && session.shown === gpu ? gpu : cpu;
+    gpuCanvas.hidden = shown === cpu;
+    renderer.reset();
+    gpu?.reset();
+  });
 
   const simulationControls: ControlGroup = {
     title: 'Simulation',
     columns: 3,
     controls: [
+      {
+        kind: 'choice',
+        id: 'ctl-backend',
+        label: 'Compute and draw on',
+        options: [
+          {
+            value: 'cpu',
+            label: 'CPU',
+            hint: () => 'Physics in a web worker in double precision, drawing on a 2D canvas. Switching restarts the scene.',
+          },
+          {
+            value: 'gpu',
+            label: 'GPU',
+            hint: () =>
+              gpuProblem
+                ? `Not available: ${gpuProblem}.`
+                : 'Physics and drawing with WebGPU in single precision, for tens of thousands of bodies. Switching restarts the scene.',
+            enabled: () => gpuProblem === '',
+          },
+        ],
+        get: () => session.backend.id,
+        set: (id) => session.use(id === 'gpu' && gpu ? gpu : cpu),
+        note: () => {
+          if (gpuProblem) return `Using the CPU: ${gpuProblem}.`;
+          return session.backend === gpu && gpu.gpu.isSoftware
+            ? 'No graphics hardware: the browser emulates WebGPU in software, which is slow.'
+            : '';
+        },
+      },
       {
         kind: 'button',
         id: 'ctl-pause',
@@ -81,8 +201,8 @@ function start(): void {
         // Ten positions per doubling, so that 1× is one of them.
         positions: 70,
         suffix: '×',
-        get: () => physics.params.speed,
-        set: (speed) => physics.setParams({ speed }),
+        get: () => session.physics.params.speed,
+        set: (speed) => session.physics.setParams({ speed }),
       },
     ],
   };
@@ -102,18 +222,21 @@ function start(): void {
           onClick: () => session.loadPreset(preset),
         }),
       ),
-      {
-        kind: 'slider',
-        id: 'ctl-bodies',
-        label: 'Bodies N',
-        hint: 'Number of bodies in the Plummer cluster and the galaxy collision; applied at once to those scenes.',
-        min: BODY_COUNT.min,
-        max: BODY_COUNT.max,
-        step: BODY_COUNT.step,
-        scale: 'linear',
-        get: () => session.bodyCount,
-        set: (n) => session.setBodyCount(n),
-      },
+      ...[cpu, ...(gpu ? [gpu] : [])].map(
+        (engine): ControlSpec => ({
+          kind: 'slider',
+          id: engine === cpu ? 'ctl-bodies' : 'ctl-bodies-gpu',
+          label: 'Bodies N',
+          hint: 'Number of bodies in the Plummer cluster and the galaxy collision; applied at once to those scenes.',
+          min: engine.bodyCount.min,
+          max: engine.bodyCount.max,
+          step: engine.bodyCount.step,
+          scale: 'linear',
+          get: () => (session.backend === engine ? session.bodyCount : engine.bodyCount.initial),
+          set: (n) => session.setBodyCount(n),
+          visible: () => session.backend === engine,
+        }),
+      ),
     ],
   };
 
@@ -128,8 +251,8 @@ function start(): void {
         min: 1e-4,
         max: 1e-1,
         scale: 'log',
-        get: () => physics.params.dt,
-        set: (dt) => physics.setParams({ dt }),
+        get: () => session.physics.params.dt,
+        set: (dt) => session.physics.setParams({ dt }),
       },
       {
         kind: 'slider',
@@ -140,8 +263,8 @@ function start(): void {
         max: 1,
         scale: 'log',
         zeroAtMin: true,
-        get: () => physics.params.eps,
-        set: (eps) => physics.setParams({ eps }),
+        get: () => session.physics.params.eps,
+        set: (eps) => session.physics.setParams({ eps }),
       },
       {
         kind: 'slider',
@@ -176,9 +299,13 @@ function start(): void {
         kind: 'toggle',
         id: 'ctl-merge',
         label: 'Merge on contact',
-        hint: 'Bodies closer than the merge radius fuse, conserving mass and momentum.',
-        get: () => physics.params.mergeEnabled,
-        set: (mergeEnabled) => physics.setParams({ mergeEnabled }),
+        hint: () =>
+          session.backend === cpu
+            ? 'Bodies closer than the merge radius fuse, conserving mass and momentum.'
+            : 'Only on the CPU: there the bodies are at hand after every step to look for pairs that touch.',
+        enabled: () => session.backend === cpu,
+        get: () => session.physics.params.mergeEnabled,
+        set: (mergeEnabled) => session.physics.setParams({ mergeEnabled }),
       },
       {
         kind: 'slider',
@@ -188,9 +315,9 @@ function start(): void {
         min: 1e-3,
         max: 1,
         scale: 'log',
-        get: () => physics.params.mergeRadius,
-        set: (mergeRadius) => physics.setParams({ mergeRadius }),
-        visible: () => physics.params.mergeEnabled,
+        get: () => session.physics.params.mergeRadius,
+        set: (mergeRadius) => session.physics.setParams({ mergeRadius }),
+        visible: () => session.physics.params.mergeEnabled,
       },
       {
         kind: 'toggle',
@@ -239,7 +366,7 @@ function start(): void {
   const placer = new StarPlacer(
     canvas,
     renderer.camera,
-    (x, y, vx, vy, m) => physics.addBody(x, y, vx, vy, m),
+    (x, y, vx, vy, m) => session.physics.addBody(x, y, vx, vy, m),
     () => session.starMass,
     (event) => cameraControls.claims(event),
   );
@@ -269,8 +396,11 @@ function start(): void {
 
   if (import.meta.env.DEV) {
     window.__sandbox = {
-      physics,
+      get physics() {
+        return session.physics;
+      },
       renderer,
+      gpu: gpu?.gpu ?? null,
       session,
       loadPreset: (id, seed) => {
         const preset = PRESETS.find((candidate) => candidate.id === id);
@@ -283,26 +413,23 @@ function start(): void {
 
   // requestAnimationFrame does not fire in a hidden tab, and nobody watches:
   // the physics stops too, and resumes exactly where it was.
-  document.addEventListener('visibilitychange', () => physics.setSuspended(document.hidden));
-  if (document.hidden) physics.setSuspended(true);
+  document.addEventListener('visibilitychange', () => session.setSuspended(document.hidden));
+  if (document.hidden) session.setSuspended(true);
 
-  const displayClock = new DisplayClock();
   const fpsMeter = new FpsMeter();
-  const stepMeter = new StepMeter();
 
-  // The frame loop only draws: it takes the newest state the worker has
-  // published and never waits for one.
+  // The frame loop takes the newest state the worker has published, or submits
+  // the steps that are due to the GPU, and draws. It never waits for either.
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
 
     if (session.update()) panel.sync();
-    const { snapshot } = physics;
-    const { info } = snapshot;
+    const { physics, stepMeter } = shown;
+    const { info } = physics.snapshot;
 
-    const lead = displayClock.lead(info, performance.timeOrigin + now);
-    renderer.render(snapshot, { now, time: info.time + lead, lead }, placer.preview());
-
-    fpsMeter.tick(now);
+    const lead = shown.displayClock.lead(info, performance.timeOrigin + now);
+    // Only pictures that were really drawn count as frames.
+    if (shown.draw({ now, time: info.time + lead, lead }, placer.preview())) fpsMeter.tick(now);
     stepMeter.update(info.totalSteps, info.totalStepMs, now);
     panel.update(now, {
       fps: fpsMeter.fps,
@@ -318,4 +445,4 @@ function start(): void {
   requestAnimationFrame(frame);
 }
 
-start();
+void start();

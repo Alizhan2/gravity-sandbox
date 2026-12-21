@@ -65,14 +65,26 @@ export function zoomScale(zoom: number, baseZoom: number): number {
   return s < MIN_ZOOM_SCALE ? MIN_ZOOM_SCALE : s > MAX_ZOOM_SCALE ? MAX_ZOOM_SCALE : s;
 }
 
+/**
+ * Opacity of the star sprites: 1 up to CROWD_START bodies, then (N/CROWD_START)^(−1/10).
+ * Halos add up, and without this a 3000-star cluster core burns out to white.
+ */
+const CROWD_START = 150;
+const CROWD_EXPONENT = -0.1;
+
+/** Opacity of a star's sprite in a scene of n bodies. */
+export function crowdAlpha(n: number): number {
+  return Math.min(1, (n / CROWD_START) ** CROWD_EXPONENT);
+}
+
 /** Share of the core radius over which the centre turns white-hot. */
-const WHITE_CORE = 0.6;
+export const WHITE_CORE = 0.6;
 /** How white the very centre is (0 = the star's own colour, 1 = pure white). */
-const WHITE_PEAK = 0.8;
+export const WHITE_PEAK = 0.8;
 /** Brightness of the halo next to the core, relative to the core's peak. */
-const HALO_GAIN = 0.3;
+export const HALO_GAIN = 0.3;
 /** Radius at which the halo has fallen to half, in core radii. */
-const HALO_SCALE = 1.8;
+export const HALO_SCALE = 1.8;
 
 /**
  * Brightness of the sprite at distance ρ from its centre, ρ in units of the

@@ -1,7 +1,7 @@
 import { Bodies } from '../physics/bodies';
-import { kineticEnergy, virial } from '../physics/energy';
+import { virial } from '../physics/energy';
 import { mulberry32, type Random } from './random';
-import { toCenterOfMassFrame, type PresetOptions, type Scene } from './scene';
+import { scaleToVirial, toCenterOfMassFrame, type PresetOptions, type Scene } from './scene';
 
 /**
  * Standard N-body (Hénon) units: G = 1, M = 1, E = −1/4. A Plummer sphere of
@@ -109,7 +109,7 @@ export function samplePlummerSphere(n: number, random: Random): PhaseSpace3D {
  * for a few crossing times and then relaxes through two-body encounters, as a
  * real small-N cluster does.
  */
-export function plummerCluster({ n, seed }: PresetOptions): Scene {
+export function plummerCluster({ n, seed, deferVirial = false }: PresetOptions): Scene {
   const eps = plummerSoftening(n);
   const sphere = samplePlummerSphere(n, mulberry32(seed));
   const bodies = new Bodies(Math.max(1, n));
@@ -118,17 +118,9 @@ export function plummerCluster({ n, seed }: PresetOptions): Scene {
   }
   toCenterOfMassFrame(bodies);
 
-  // T ∝ v², W does not depend on v: scaling v by √(W / 2T) makes 2T = W.
-  const twiceKinetic = 2 * kineticEnergy(bodies);
-  if (twiceKinetic > 0) {
-    const factor = Math.sqrt(virial(bodies, eps) / twiceKinetic);
-    for (let i = 0; i < n; i++) {
-      bodies.vx[i] *= factor;
-      bodies.vy[i] *= factor;
-    }
-  }
+  if (!deferVirial) scaleToVirial(bodies, virial(bodies, eps));
 
-  return { bodies, dt: DT, eps, mergeEnabled: false, speed: 1, viewRadius: VIEW_RADIUS };
+  return { bodies, dt: DT, eps, mergeEnabled: false, speed: 1, viewRadius: VIEW_RADIUS, needsVirial: deferVirial };
 }
 
 /**
@@ -139,7 +131,9 @@ export function plummerCluster({ n, seed }: PresetOptions): Scene {
  * keeps that frequency the same for every n: the period is 2π √(ε³ n / 2) ≈ 0.4
  * time units, about 80 steps of DT, so the integrator resolves even the
  * tightest pair. For n = 1000 it is ε = 0.02, a few per cent of the half-mass
- * radius and below the mean distance between neighbours.
+ * radius and below the mean distance between neighbours. The same rule serves
+ * the GPU: ε = 0.0064 for n = 30,000 and 0.0054 for 50,000. As the pair period
+ * does not change, neither does the time step they need.
  */
 export function plummerSoftening(n: number): number {
   return 0.2 / Math.cbrt(n);

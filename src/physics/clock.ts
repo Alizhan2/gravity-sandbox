@@ -112,23 +112,46 @@ export class StepClock {
     this.busyMs += end - begin;
     this.owed -= done;
     this.accrue(end);
+    this.settle(done, end - begin, end - previous);
+    return done;
+  }
 
+  /**
+   * Hands out the steps that are due, but at most `limit`, to a caller that
+   * runs them elsewhere (the GPU) and knows how many it can take on. Counts
+   * them as done.
+   */
+  take(limit: number): number {
+    const previous = this.accountedAt;
+    this.accrue(this.now());
+    const steps = Math.min(Math.floor(this.owed), limit);
+    if (steps === 0) return 0;
+    this.owed -= steps;
+    const elapsed = this.accountedAt - previous;
+    this.settle(steps, elapsed, elapsed);
+    return steps;
+  }
+
+  private get nominalRate(): number {
+    return BASE_STEPS_PER_SECOND * this.speed;
+  }
+
+  /**
+   * After `done` steps: caps the debt and keeps track of the pace while behind.
+   * The steps took `busy` ms; `elapsed` ms went by since the ones before them.
+   */
+  private settle(done: number, busy: number, elapsed: number): void {
     const maxDebt = Math.max(MIN_DEBT_STEPS, MAX_DEBT_SECONDS * this.nominalRate);
     if (this.owed > maxDebt) {
       this.owed = maxDebt;
       if (!this.behind) {
         this.behind = true;
-        this.pace = (1000 * done) / (end - begin);
+        this.pace = (1000 * done) / busy;
       }
     } else if (this.owed < 1) {
       this.behind = false;
     }
-    if (this.behind) this.pace += PACE_SMOOTHING * ((1000 * done) / (end - previous) - this.pace);
-    return done;
-  }
-
-  private get nominalRate(): number {
-    return BASE_STEPS_PER_SECOND * this.speed;
+    if (this.behind) this.pace += PACE_SMOOTHING * ((1000 * done) / elapsed - this.pace);
   }
 
   private accrue(now: number): void {

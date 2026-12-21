@@ -30,40 +30,63 @@ export class SpeedScale {
   high = Number.NaN;
 
   private speeds = new Float64Array(0);
+  /** The percentiles as last measured: where the ends are heading. */
+  private targetLow = Number.NaN;
+  private targetHigh = Number.NaN;
 
   /** Forgets the old scene: the next update takes the percentiles as they are. */
   reset(): void {
     this.low = Number.NaN;
     this.high = Number.NaN;
+    this.targetLow = Number.NaN;
+    this.targetHigh = Number.NaN;
   }
 
   /** Follows the percentiles of the current speeds for `seconds` of wall-clock time. */
   update(bodies: BodyView, seconds: number): void {
+    this.measure(bodies);
+    this.follow(seconds);
+  }
+
+  /** Takes the percentiles of the current speeds, O(n). */
+  measure(bodies: BodyView): void {
     const { n, vx, vy } = bodies;
     if (n === 0) return;
     if (this.speeds.length < n) this.speeds = new Float64Array(Math.max(n, 2 * this.speeds.length));
     const speeds = this.speeds;
     for (let i = 0; i < n; i++) speeds[i] = Math.hypot(vx[i], vy[i]);
-    const low = percentile(speeds, n, LOW_PERCENTILE);
-    const high = percentile(speeds, n, HIGH_PERCENTILE);
+    this.targetLow = percentile(speeds, n, LOW_PERCENTILE);
+    this.targetHigh = percentile(speeds, n, HIGH_PERCENTILE);
+  }
 
-    if (Number.isNaN(this.low)) {
-      this.low = low;
-      this.high = high;
-      return;
-    }
-    const f = 1 - Math.exp(-Math.max(0, seconds) / FOLLOW_SECONDS);
-    this.low += f * (low - this.low);
-    this.high += f * (high - this.high);
+  /** Eases the ends towards the last measurement for `seconds`; the first one is taken as it is. */
+  follow(seconds: number): void {
+    if (Number.isNaN(this.targetLow)) return;
+    const f = Number.isNaN(this.low) ? 1 : 1 - Math.exp(-Math.max(0, seconds) / FOLLOW_SECONDS);
+    this.low = f === 1 ? this.targetLow : this.low + f * (this.targetLow - this.low);
+    this.high = f === 1 ? this.targetHigh : this.high + f * (this.targetHigh - this.high);
+  }
+
+  /** Speed at the slow end of the ramp. */
+  get start(): number {
+    return this.ready ? 0.5 * (this.low + this.high - this.span) : -0.5;
+  }
+
+  /** Difference in speed between the two ends of the ramp. */
+  get span(): number {
+    return this.ready ? Math.max(this.high - this.low, 0.5 * MIN_RELATIVE_SPAN * (this.low + this.high)) : 1;
   }
 
   /** Position on the ramp of a star moving at `speed`; 0.5 (the middle) before the first update. */
   position(speed: number): number {
-    const mid = 0.5 * (this.low + this.high);
-    if (!(mid > 0)) return 0.5;
-    const half = Math.max(0.5 * (this.high - this.low), 0.5 * MIN_RELATIVE_SPAN * mid);
-    const t = (speed - (mid - half)) / (2 * half);
+    if (!this.ready) return 0.5;
+    const t = (speed - this.start) / this.span;
     return t < 0 ? 0 : t > 1 ? 1 : t;
+  }
+
+  /** Whether there are speeds to scale by: measured, and not all zero. */
+  private get ready(): boolean {
+    return this.low + this.high > 0;
   }
 }
 

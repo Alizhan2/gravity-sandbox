@@ -7,8 +7,8 @@
 interface BaseSpec {
   /** DOM id of the input element; also used to derive ids of its parts. */
   id: string;
-  /** Tooltip explaining what the control does. */
-  hint?: string;
+  /** Tooltip explaining what the control does. A function is read on every sync. */
+  hint?: string | (() => string);
   /** The control is greyed out while this returns false. */
   enabled?: () => boolean;
   /** The control is hidden while this returns false. */
@@ -59,7 +59,25 @@ export interface ButtonSpec extends BaseSpec {
   onClick: () => void;
 }
 
-export type ControlSpec = SliderSpec | ToggleSpec | ButtonSpec;
+export interface ChoiceOption {
+  value: string;
+  label: string;
+  hint: () => string;
+  enabled?: () => boolean;
+}
+
+/** A few exclusive options side by side. */
+export interface ChoiceSpec extends BaseSpec {
+  kind: 'choice';
+  label: string;
+  options: readonly ChoiceOption[];
+  get: () => string;
+  set: (value: string) => void;
+  /** A line below the options for what the user should know; empty = none. */
+  note?: () => string;
+}
+
+export type ControlSpec = SliderSpec | ToggleSpec | ButtonSpec | ChoiceSpec;
 
 export interface ControlGroup {
   title: string;
@@ -91,6 +109,8 @@ export function createControl(spec: ControlSpec, changed: () => void): Control {
       return createToggle(spec, changed);
     case 'button':
       return createButton(spec, changed);
+    case 'choice':
+      return createChoice(spec, changed);
   }
 }
 
@@ -115,7 +135,6 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
 
   const element = document.createElement('div');
   element.className = 'control control-slider';
-  if (spec.hint) element.title = spec.hint;
 
   const label = document.createElement('label');
   label.htmlFor = spec.id;
@@ -169,7 +188,7 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
       const text = formatValue(value) + (spec.suffix ?? '');
       if (output.textContent !== text) output.textContent = text;
       input.setAttribute('aria-valuetext', text);
-      setEnabled(element, input, spec);
+      syncCommon(element, input, spec);
     },
   };
 }
@@ -177,7 +196,6 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
 function createToggle(spec: ToggleSpec, changed: () => void): Control {
   const element = document.createElement('label');
   element.className = 'control control-toggle';
-  if (spec.hint) element.title = spec.hint;
 
   // A check box underneath, drawn as a switch.
   const input = document.createElement('input');
@@ -199,7 +217,7 @@ function createToggle(spec: ToggleSpec, changed: () => void): Control {
     element,
     sync: () => {
       input.checked = spec.get();
-      setEnabled(element, input, spec);
+      syncCommon(element, input, spec);
     },
   };
 }
@@ -209,7 +227,6 @@ function createButton(spec: ButtonSpec, changed: () => void): Control {
   button.type = 'button';
   button.id = spec.id;
   button.className = 'control control-button';
-  if (spec.hint) button.title = spec.hint;
   button.addEventListener('click', (event) => {
     spec.onClick();
     changed();
@@ -230,12 +247,64 @@ function createButton(spec: ButtonSpec, changed: () => void): Control {
       const text = spec.label();
       if (caption.textContent !== text) caption.textContent = text;
       if (spec.pressed) button.setAttribute('aria-pressed', String(spec.pressed()));
-      setEnabled(button, button, spec);
+      syncCommon(button, button, spec);
     },
   };
 }
 
-function setEnabled(element: HTMLElement, input: HTMLInputElement | HTMLButtonElement, spec: BaseSpec): void {
+function createChoice(spec: ChoiceSpec, changed: () => void): Control {
+  const element = document.createElement('div');
+  element.className = 'control control-choice';
+  element.id = spec.id;
+
+  const label = document.createElement('span');
+  label.id = `${spec.id}-label`;
+  label.textContent = spec.label;
+
+  const row = document.createElement('div');
+  row.className = 'choice';
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-labelledby', label.id);
+  const buttons = spec.options.map((option) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = `${spec.id}-${option.value}`;
+    button.textContent = option.label;
+    button.addEventListener('click', (event) => {
+      spec.set(option.value);
+      changed();
+      releaseFocusAfterMouse(event);
+    });
+    row.append(button);
+    return button;
+  });
+
+  const note = document.createElement('p');
+  note.className = 'choice-note';
+  note.id = `${spec.id}-note`;
+  note.setAttribute('role', 'status');
+
+  element.append(label, row, note);
+  return {
+    element,
+    sync: () => {
+      const value = spec.get();
+      spec.options.forEach((option, k) => {
+        buttons[k].setAttribute('aria-pressed', String(option.value === value));
+        buttons[k].disabled = option.enabled ? !option.enabled() : false;
+        buttons[k].title = option.hint();
+      });
+      const text = spec.note?.() ?? '';
+      if (note.textContent !== text) note.textContent = text;
+      note.hidden = text === '';
+      element.hidden = spec.visible ? !spec.visible() : false;
+    },
+  };
+}
+
+function syncCommon(element: HTMLElement, input: HTMLInputElement | HTMLButtonElement, spec: BaseSpec): void {
+  const hint = typeof spec.hint === 'function' ? spec.hint() : (spec.hint ?? '');
+  if (element.title !== hint) element.title = hint;
   const enabled = spec.enabled ? spec.enabled() : true;
   input.disabled = !enabled;
   element.classList.toggle('is-disabled', !enabled);

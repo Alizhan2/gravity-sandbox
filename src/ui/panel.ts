@@ -65,6 +65,7 @@ export class Panel {
     this.timeValue = addStat(hud, 'Time', 'stat-time');
     this.stepRateValue = addStat(hud, 'Steps/s', 'stat-steps');
     this.stepCostValue = addStat(hud, 'ms/step', 'stat-step-ms');
+    this.stepCostValue.title = 'Mean time the CPU core or the GPU spends on one time step';
     this.modeValue = addStat(hud, 'Physics', 'stat-mode');
     this.modeValue.classList.add('mode');
 
