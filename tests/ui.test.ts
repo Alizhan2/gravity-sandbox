@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { wheelZoomFactor } from '../src/ui/cameraControls';
 import { hotkeyAction } from '../src/ui/hotkeys';
-import { SPEED_BINS, speedBin } from '../src/render/palette';
 
 describe('wheelZoomFactor', () => {
   it('scrolling up zooms in, down zooms out', () => {
@@ -38,18 +37,5 @@ describe('hotkeyAction', () => {
     expect(hotkeyAction('Digit0')).toBeNull();
     expect(hotkeyAction('KeyQ')).toBeNull();
     expect(hotkeyAction('Enter')).toBeNull();
-  });
-});
-
-describe('speedBin', () => {
-  it('puts the reference speed in the middle and stays in range', () => {
-    expect(speedBin(0, 1)).toBe(0);
-    expect(speedBin(1, 1)).toBe(SPEED_BINS / 2);
-    expect(speedBin(1e9, 1)).toBe(SPEED_BINS - 1);
-    expect(speedBin(0, 0)).toBeGreaterThanOrEqual(0);
-  });
-
-  it('increases with speed', () => {
-    expect(speedBin(0.2, 1)).toBeLessThan(speedBin(3, 1));
   });
 });

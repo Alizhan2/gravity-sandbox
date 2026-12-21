@@ -15,9 +15,9 @@ const MAX_DECADE = 3;
 /** Fewest decades shown, so a nearly constant error is not blown up into noise. */
 const MIN_SPAN = 3;
 
-const LINE_COLOR = '#7fd4ff';
-const GRID_COLOR = 'rgb(255 255 255 / 9%)';
-const LABEL_COLOR = '#7d88a6';
+const LINE_COLOR = '#9dbcff';
+const GRID_COLOR = 'rgb(255 255 255 / 7%)';
+const LABEL_COLOR = '#646b80';
 const FONT = "10px ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace";
 
 /** Marker colour per kind of event; when several coincide the first match wins. */

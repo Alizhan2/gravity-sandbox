@@ -204,7 +204,7 @@ function start(): void {
         kind: 'toggle',
         id: 'ctl-color',
         label: 'Color by speed',
-        hint: 'Blue for slow stars, white for typical ones, orange for fast ones.',
+        hint: 'Colour every star by its speed, like stellar temperature: red for the slowest, through white, to blue for the fastest.',
         get: () => renderer.colorBySpeed,
         set: (on) => {
           renderer.colorBySpeed = on;

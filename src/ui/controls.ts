@@ -140,8 +140,14 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
     return Math.min(spec.max, Math.max(spec.min, Number(raw.toPrecision(SLIDER_DIGITS))));
   };
 
+  // The track left of the thumb is filled in the accent colour (see style.css).
+  const showFill = (): void => {
+    input.style.setProperty('--fill', `${(100 * Number(input.value)) / positions}%`);
+  };
+
   input.addEventListener('input', () => {
     spec.set(valueAt(Number(input.value)));
+    showFill();
     changed();
   });
 
@@ -159,6 +165,7 @@ function createSlider(spec: SliderSpec, changed: () => void): Control {
         // ... unless the bottom means 0 and the value is not: then the first notch above it.
         input.value = String(spec.zeroAtMin && value > 0 ? Math.max(1, position) : position);
       }
+      showFill();
       const text = formatValue(value) + (spec.suffix ?? '');
       if (output.textContent !== text) output.textContent = text;
       input.setAttribute('aria-valuetext', text);
@@ -172,9 +179,12 @@ function createToggle(spec: ToggleSpec, changed: () => void): Control {
   element.className = 'control control-toggle';
   if (spec.hint) element.title = spec.hint;
 
+  // A check box underneath, drawn as a switch.
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.id = spec.id;
+  input.className = 'switch';
+  input.setAttribute('role', 'switch');
   input.addEventListener('change', () => {
     spec.set(input.checked);
     changed();
@@ -184,7 +194,7 @@ function createToggle(spec: ToggleSpec, changed: () => void): Control {
   const caption = document.createElement('span');
   caption.textContent = spec.label;
 
-  element.append(input, caption);
+  element.append(caption, input);
   return {
     element,
     sync: () => {

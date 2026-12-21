@@ -123,7 +123,7 @@ function createPanel(body: HTMLElement): HTMLElement {
   panel.setAttribute('aria-label', 'Simulation controls');
 
   const title = document.createElement('h1');
-  title.textContent = 'Controls';
+  title.textContent = 'Gravity Sandbox';
 
   const toggle = document.createElement('button');
   toggle.type = 'button';

@@ -38,7 +38,7 @@ interface Drag {
  */
 export class StarPlacer {
   private drag: Drag | null = null;
-  private readonly launch: LaunchPreview = { x: 0, y: 0, tipX: 0, tipY: 0, speed: 0 };
+  private readonly launch: LaunchPreview = { x: 0, y: 0, tipX: 0, tipY: 0, speed: 0, mass: 0 };
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -68,6 +68,7 @@ export class StarPlacer {
     const dragLength = Math.hypot(launch.tipX - drag.x, launch.tipY - drag.y);
     const isClick = dragLength * this.camera.zoom < CLICK_SLOP_PX;
     launch.speed = isClick ? 0 : LAUNCH_SPEED_PER_UNIT * dragLength;
+    launch.mass = this.mass();
     return launch;
   }
 
@@ -105,7 +106,7 @@ export class StarPlacer {
     if (!launch) return;
     // Inside the click slop the star is placed at rest.
     const k = launch.speed === 0 ? 0 : LAUNCH_SPEED_PER_UNIT;
-    this.placeStar(launch.x, launch.y, k * (launch.tipX - launch.x), k * (launch.tipY - launch.y), this.mass());
+    this.placeStar(launch.x, launch.y, k * (launch.tipX - launch.x), k * (launch.tipY - launch.y), launch.mass);
   };
 
   /** The gesture was taken away (system gesture, context menu…): place nothing. */
