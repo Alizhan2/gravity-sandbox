@@ -104,8 +104,12 @@ function gpuName({ device }: Gpu): string {
 /** Whether WebGL runs on graphics hardware rather than being emulated. */
 function hasFastWebGl(): boolean {
   const gl = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
-  gl?.getExtension('WEBGL_lose_context')?.loseContext();
-  return gl !== null;
+  if (!gl) return false;
+  // Not every browser admits to it, but the name of the renderer gives it away.
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return !/swiftshader|llvmpipe|software|basic render/i.test(name);
 }
 
 /** The sky is an extra: without WebGL 2 the simulation runs on black. */
